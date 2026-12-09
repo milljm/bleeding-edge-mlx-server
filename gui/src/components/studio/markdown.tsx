@@ -3,6 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { highlightCode, normalizeLang } from "@/lib/chat/highlight";
 import { parseTableAt, type MdTable, type TableAlign } from "@/lib/chat/md-table";
 import { PYGMENTS_STYLES, SYNTAX_AUTO, useSyntaxPref } from "@/lib/chat/syntax";
+import { copyText } from "@/lib/clipboard";
 import { cn } from "@/lib/utils";
 
 function parseFenceInfo(info: string): { lang: string; file: string | null } {
@@ -800,13 +801,10 @@ const CodeBlock = memo(function CodeBlock({ lang, body, file }: { lang: string; 
   }, [html]);
 
   async function copy() {
-    try {
-      await navigator.clipboard.writeText(body);
-    } catch {
-      /* ignore */
+    if (await copyText(body)) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1400);
     }
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1400);
   }
 
   return (

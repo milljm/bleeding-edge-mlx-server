@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { copyText } from "@/lib/clipboard";
 import { getPrefs, modelIsBusy, modelIsLive, postStop, subscribeProgress } from "@/lib/edge-api";
 import { flagsDirty } from "@/lib/flags";
 import { engineLabel, loadedSummary } from "@/lib/command";
@@ -281,12 +282,11 @@ function ServingUrl({ url, bind }: { url: string; bind: string }) {
       className="flex min-w-0 shrink-0 items-center gap-1.5 text-right hover:text-foreground"
       title={remote ? `Listening on ${bind} — copy the endpoint URL` : "Copy the endpoint URL"}
       onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(url);
+        if (await copyText(url)) {
           setCopied(true);
           window.setTimeout(() => setCopied(false), 1200);
-        } catch {
-          /* ignore */
+        } else {
+          toast.error(`Couldn't copy ${url} — select it and copy manually`);
         }
       }}
     >

@@ -1,6 +1,8 @@
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { copyText } from "@/lib/clipboard";
 import { engineLabel } from "@/lib/command";
 import { publicName } from "@/lib/models";
 import { useStudio } from "@/lib/studio-store";
@@ -96,12 +98,11 @@ function CopyBlock({ label, code }: { label: string; code: string }) {
           size="icon-sm"
           aria-label="Copy"
           onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(code);
+            if (await copyText(code)) {
               setCopied(true);
               window.setTimeout(() => setCopied(false), 1200);
-            } catch {
-              /* ignore */
+            } else {
+              toast.error("Couldn't copy — select the command and copy manually");
             }
           }}
         >
