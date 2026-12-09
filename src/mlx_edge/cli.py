@@ -200,7 +200,7 @@ def pip_install_spec(spec: str, with_deps: bool) -> int:
 
 BUILD_EPILOG = """search for a possible engine update at:
   mlx-lm     https://github.com/ml-explore/mlx-lm/pulls
-  mlx-vlm    https://github.com/Blaizzy/mlx-vlm/pulls
+  mlx-vlm    https://github.com/Neywa-Labs/mlx-vlm/pulls
   mlx-audio  https://github.com/Blaizzy/mlx-audio/pulls
 
 examples:
@@ -541,6 +541,30 @@ def cmd_which(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _server_import_check(engine: Engine) -> tuple[bool, str]:
+    """Throwaway subprocess probe: does the engine's server still import?
+
+    Engines gain dependencies across upstream commits while `mlx-edge build`
+    installs them --no-deps; this catches the breakage before a load does.
+    """
+    from mlx_edge.pool import server_argv
+
+    argv = server_argv(engine.id)
+    try:
+        proc = subprocess.run(
+            [sys.executable, *argv[1:], "--help"],
+            capture_output=True,
+            text=True,
+            timeout=90,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, str(exc)[:120]
+    if proc.returncode == 0:
+        return True, "imports"
+    lines = [line.strip() for line in proc.stderr.strip().splitlines() if line.strip()]
+    return False, (lines[-1] if lines else f"exit {proc.returncode}")[:120]
+
+
 def cmd_doctor(_args: argparse.Namespace) -> int:
     checks: list[tuple[str, bool, str]] = []
     sysname = platform.system()
@@ -573,6 +597,11 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     for engine in ENGINES.values():
         info = dist_info(engine.dist)
         checks.append((engine.dist, info["installed"], info["version"] or "missing"))
+    for engine in ENGINES.values():
+        if not engine.server_module:
+            continue
+        ok, detail = _server_import_check(engine)
+        checks.append((f"{engine.dist} server", ok, detail))
 
     rc = 0
     for name, ok, detail in checks:

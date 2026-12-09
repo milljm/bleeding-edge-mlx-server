@@ -82,6 +82,12 @@ class EngineCatalogTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             get_engine("llama.cpp")
 
+    def test_vlm_repo_moved_to_neywa(self):
+        """mlx-vlm moved Blaizzy → Neywa-Labs; GitHub redirects, Edge targets home."""
+        vlm = ENGINES["vlm"]
+        self.assertIn("Neywa-Labs/mlx-vlm", vlm.repo)
+        self.assertEqual(vlm.owner_repo, "Neywa-Labs/mlx-vlm")
+
     def test_resolve_all(self):
         targets = resolve_targets("all")
         self.assertEqual([t.id for t in targets], ["lm", "vlm", "audio"])

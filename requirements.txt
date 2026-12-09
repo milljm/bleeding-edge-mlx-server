@@ -7,20 +7,37 @@
 #   uv pip install -r requirements.txt
 #   mlx-edge serve
 #
-# `mlx` is the compiled Metal wheel from PyPI (3.13 macOS arm64 wheels exist).
-# mlx-lm / mlx-vlm / mlx-audio install from git HEAD so new architectures land
-# without waiting on a release. `-e .` is this repo's mlx-edge CLI.
+# `mlx` itself is intentionally not pinned. The engines below declare the mlx
+# floor they need (mlx-vlm currently requires mlx>=0.32.4) and pip resolves it
+# transitively when this file is installed. mlx must remain the compiled Metal
+# wheel from PyPI — never a source build.
 #
-# Extras mlx-vlm has not declared (and may not, until those PRs merge):
+# `mlx-edge build` / `update` install engines with --no-deps, so anything an
+# engine's server imports at startup has to be listed here explicitly:
+#
 #   safetensors / torchvision — GLM-5 Next vision tower imports torchvision
 #     (that pulls torch). Apple Silicon wheels, not the CUDA SD conda stack.
 #   mlx-audio — mlx_vlm.server --tts-model / --stt-model import this. Overlay
 #     with `mlx-edge build audio` the same way as mlx-vlm.
+#
+# mlx-vlm >= 0.8 (FastAPI server) declares these and imports them at startup,
+# so they must exist before the engine child can serve:
+cryptography>=43.0.0
+httpx>=0.28.1
+python-multipart
+starlette>=1.0.1
+uvicorn
+websockets>=14.0
+# Also declared by mlx-vlm (not on the server import path, but part of the
+# engine's declared dependency set):
+datasets>=4.0.0
+llguidance>=1.7.0
+miniaudio>=1.59
+opencv-python>=4.12.0.88
 
 safetensors>=0.4
 torchvision>=0.20
-mlx>=0.29.0
 mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git
-mlx-vlm @ git+https://github.com/Blaizzy/mlx-vlm.git
+mlx-vlm @ git+https://github.com/Neywa-Labs/mlx-vlm.git
 mlx-audio @ git+https://github.com/Blaizzy/mlx-audio.git
 -e .

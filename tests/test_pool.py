@@ -1,8 +1,11 @@
 import io
 import json
 import os
+import threading
+import time
 import unittest
 import urllib.error
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
 from mlx_edge.pool import (
@@ -12,11 +15,13 @@ from mlx_edge.pool import (
     basename_id,
     child_env,
     default_spawn,
+    missing_module_hint,
     names_match,
     server_argv,
     spawn_argv,
     unique_public_id,
     wait_healthy,
+    warmup_engine,
 )
 
 
@@ -340,6 +345,169 @@ class PoolTests(unittest.TestCase):
             idle = Inflight("x")
             idle.trigger()
             self.assertTrue(idle.abort.is_set())
+
+
+class _HealthStub:
+    """Tiny /health (+ 404 /v1/models) server scripted per test."""
+
+    def __init__(self, payloads: list[dict]) -> None:
+        remaining = list(payloads)
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802 - http.server API
+                if self.path == "/health":
+                    body = json.dumps(
+                        remaining.pop(0) if remaining else {"status": "ok"}
+                    ).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    @property
+    def port(self) -> int:
+        return self._server.server_address[1]
+
+    def stop(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+
+
+class PreloadGateTests(unittest.TestCase):
+    """mlx-vlm >= 0.8 binds the port and serves /health while it preloads."""
+
+    def tearDown(self):
+        stub = getattr(self, "_stub", None)
+        if stub is not None:
+            stub.stop()
+
+    def _start(self, payloads: list[dict]) -> int:
+        self._stub = _HealthStub(payloads)
+        return self._stub.port
+
+    def test_waits_until_preload_finishes(self):
+        port = self._start([
+            {"preload_in_progress": True, "preload_failures": {}},
+            {"preload_in_progress": True, "preload_failures": {}},
+            {"preload_in_progress": False, "preload_failures": {}},
+        ])
+        started = time.monotonic()
+        wait_healthy(port, timeout=5.0)
+        # Two 0.2s polls must pass before the third payload reports ready.
+        self.assertGreaterEqual(time.monotonic() - started, 0.4)
+
+    def test_preload_failure_fails_fast(self):
+        port = self._start([
+            {
+                "preload_in_progress": False,
+                "preload_failures": {"bad/repo": "Repository Not Found"},
+            }
+        ])
+        with self.assertRaises(RuntimeError) as ctx:
+            wait_healthy(port, timeout=5.0)
+        self.assertIn("preload failed", str(ctx.exception))
+        self.assertIn("Repository Not Found", str(ctx.exception))
+
+    def test_plain_health_stays_immediate(self):
+        """mlx-lm's /health has no preload fields: first 200 still wins."""
+        port = self._start([{"status": "ok"}])
+        wait_healthy(port, timeout=5.0)
+
+
+class WarmupRetryTests(unittest.TestCase):
+    def test_retries_model_loading_503_then_succeeds(self):
+        from mlx_edge.pool import LoadedModel
+
+        attempts: list[int] = []
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b'{"choices":[]}'
+
+        def fake_urlopen(req, timeout=None):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    503,
+                    "Service Unavailable",
+                    hdrs={"Retry-After": "0.2"},
+                    fp=io.BytesIO(
+                        b'{"detail":{"code":"model_loading","message":"Startup preloading is in progress"}}'
+                    ),
+                )
+            return Resp()
+
+        item = LoadedModel(id="vision", engine="vlm", model="vision", port=9, started_at=0.0)
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            warmup_engine(item, timeout=10.0)
+        self.assertEqual(len(attempts), 2)
+
+    def test_non_retryable_warmup_error_still_raises(self):
+        from mlx_edge.pool import LoadedModel
+
+        def fake_urlopen(req, timeout=None):
+            raise urllib.error.HTTPError(
+                req.full_url,
+                400,
+                "Bad Request",
+                hdrs=None,
+                fp=io.BytesIO(b'{"detail":"1 bit is not supported"}'),
+            )
+
+        item = LoadedModel(id="m", engine="lm", model="/models/Bonsai", port=9, started_at=0.0)
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            with self.assertRaises(RuntimeError) as ctx:
+                warmup_engine(item, timeout=10.0)
+        self.assertIn("warmup HTTP 400", str(ctx.exception))
+
+
+class MissingModuleHintTests(unittest.TestCase):
+    def test_hint_from_log_lines(self):
+        rows = [
+            {"text": "Traceback (most recent call last):"},
+            {"text": "ModuleNotFoundError: No module named 'cryptography'"},
+        ]
+        hint = missing_module_hint(rows)
+        self.assertIn("cryptography", hint)
+        self.assertIn("uv pip install cryptography", hint)
+
+    def test_no_hint_when_clean(self):
+        self.assertEqual(missing_module_hint([{"text": "all good"}]), "")
+
+    def test_load_surfaces_missing_module(self):
+        class Exited(DummyProc):
+            returncode = 1
+
+        pool = ModelPool(spawn=lambda *_a, **_k: Exited(), wait=lambda *_a, **_k: None)
+        pool.logs.append("vision", "vlm", "ModuleNotFoundError: No module named 'cryptography'")
+
+        def failing_wait(*_a, **_k):
+            raise RuntimeError("vision exited with code 1")
+
+        pool._wait = failing_wait
+        with self.assertRaises(RuntimeError) as ctx:
+            pool.load("vlm", "vision")
+        message = str(ctx.exception)
+        self.assertIn("exited with code 1", message)
+        self.assertIn("cryptography", message)
+        self.assertNotIn("mlx-edge build", message)
 
 
 if __name__ == "__main__":
