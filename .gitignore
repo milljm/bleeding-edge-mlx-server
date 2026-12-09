@@ -15,3 +15,5 @@ dist/
 node_modules/
 gui/dist/
 gui/package-lock.json
+.serena/
+.vscode/
