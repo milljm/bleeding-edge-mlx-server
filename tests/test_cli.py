@@ -166,8 +166,18 @@ class CliTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         out = buf.getvalue()
         self.assertIn("https://github.com/ml-explore/mlx-lm/pulls", out)
-        self.assertIn("https://github.com/Blaizzy/mlx-vlm/pulls", out)
+        self.assertIn("https://github.com/Neywa-Labs/mlx-vlm/pulls", out)
         self.assertIn("https://github.com/Blaizzy/mlx-audio/pulls", out)
+
+    def test_doctor_probes_server_imports(self):
+        from mlx_edge.cli import cmd_doctor
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            cmd_doctor(mock.Mock())
+        out = buf.getvalue()
+        self.assertIn("mlx-lm server", out)
+        self.assertIn("mlx-vlm server", out)
 
 
 if __name__ == "__main__":

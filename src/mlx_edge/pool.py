@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -285,6 +286,8 @@ def warmup_engine(item: LoadedModel, timeout: float = 120.0) -> None:
     """One 1-token (or tiny embed) request after Serve so Metal graphs compile.
 
     The child then sits idle until a real client request. No heartbeat.
+    mlx-vlm >= 0.8 serves /health while its startup preload runs; wait_healthy
+    gates on that, and any residual 503 model_loading is retried below.
     """
     if item.engine == "embed":
         payload: dict[str, object] = {"model": item.model, "input": "ok"}
@@ -306,24 +309,32 @@ def warmup_engine(item: LoadedModel, timeout: float = 120.0) -> None:
             "stream": False,
         }
         path = "/v1/chat/completions"
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{item.port}{path}",
-        data=json.dumps(payload).encode("utf-8"),
-        method="POST",
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            resp.read()
-    except urllib.error.HTTPError as exc:
-        body = ""
+    # mlx-vlm >= 0.8 answers inference with a 503 model_loading (Retry-After)
+    # while its startup preload finishes; that is a retry signal, not a failure.
+    deadline = time.time() + timeout
+    while True:
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{item.port}{path}",
+            data=json.dumps(payload).encode("utf-8"),
+            method="POST",
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+        )
         try:
-            body = exc.read().decode("utf-8", "replace")[:400]
-        except (OSError, AttributeError, ValueError, TypeError):
-            body = str(exc.reason) if getattr(exc, "reason", None) else str(exc)
-        raise RuntimeError(f"warmup HTTP {exc.code}: {body}".rstrip()) from exc
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                resp.read()
+            return
+        except urllib.error.HTTPError as exc:
+            body = ""
+            try:
+                body = exc.read().decode("utf-8", "replace")[:400]
+            except (OSError, AttributeError, ValueError, TypeError):
+                body = str(exc.reason) if getattr(exc, "reason", None) else str(exc)
+            if "model_loading" in body and time.time() < deadline:
+                time.sleep(retry_after_seconds(exc))
+                continue
+            raise RuntimeError(f"warmup HTTP {exc.code}: {body}".rstrip()) from exc
+        except (urllib.error.URLError, TimeoutError, OSError):
+            return
 
 
 class Inflight:
@@ -422,9 +433,16 @@ class ModelPool:
             self._kill(item)
             self.progress.drop(item.public_id)
             label = item.public_id
+            hint = missing_module_hint(self.logs.snapshot(model=label, limit=200)["lines"])
             if code is not None:
-                raise RuntimeError(annotate_load_error(f"{label} exited with code {code}")) from exc
-            raise RuntimeError(annotate_load_error(f"{label} failed to start: {exc}")) from exc
+                message = f"{label} exited with code {code}"
+            else:
+                message = f"{label} failed to start: {exc}"
+            if hint:
+                # A missing module is the actual cause; it replaces the generic
+                # architecture hint annotate_load_error would add.
+                raise RuntimeError(f"{message}\n{hint}") from exc
+            raise RuntimeError(annotate_load_error(message)) from exc
         self.progress.end_load(item.public_id)
         if proc is not None:
             try:
@@ -432,7 +450,11 @@ class ModelPool:
             except Exception as exc:
                 self._kill(item)
                 self.progress.drop(item.public_id)
-                raise RuntimeError(annotate_load_error(f"{item.public_id} failed warmup: {exc}")) from exc
+                hint = missing_module_hint(self.logs.snapshot(model=item.public_id, limit=200)["lines"])
+                message = f"{item.public_id} failed warmup: {exc}"
+                if hint:
+                    raise RuntimeError(f"{message}\n{hint}") from exc
+                raise RuntimeError(annotate_load_error(message)) from exc
         self._models[item.id] = item
         return item
 
@@ -535,6 +557,42 @@ class ModelPool:
             proc.kill()
 
 
+def retry_after_seconds(exc: urllib.error.HTTPError) -> float:
+    """Sleep hint from a 503's Retry-After header, clamped to [0.2, 5]s."""
+    raw = (getattr(exc, "headers", None) or {}).get("Retry-After")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = 1.0
+    return min(5.0, max(0.2, value))
+
+
+def _preload_state(body: bytes) -> tuple[bool, dict[str, str]] | None:
+    """(preloading, failures) from a mlx-vlm >= 0.8 /health payload.
+
+    None when the payload carries no preload fields (mlx-lm and older vlm
+    servers), so callers keep plain liveness semantics.
+    """
+    try:
+        data = json.loads(body.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or "preload_in_progress" not in data:
+        return None
+    failures = data.get("preload_failures")
+    if not isinstance(failures, dict):
+        failures = {}
+    return bool(data["preload_in_progress"]), failures
+
+
+def _preload_failure_text(failures: dict[str, str]) -> str:
+    parts = []
+    for name, reason in list(failures.items())[:4]:
+        text = str(reason).strip().replace("\n", " ")
+        parts.append(f"{name}: {text[:200]}")
+    return "; ".join(parts)
+
+
 def wait_healthy(
     port: int,
     proc: subprocess.Popen[bytes] | None = None,
@@ -554,9 +612,46 @@ def wait_healthy(
         for url in urls:
             try:
                 with urllib.request.urlopen(url, timeout=1.5) as resp:
-                    if 200 <= resp.status < 300:
+                    if not 200 <= resp.status < 300:
+                        continue
+                    state = _preload_state(resp.read(1 << 20))
+                    if state is None:
                         return
+                    preloading, failures = state
+                    if failures:
+                        raise RuntimeError(
+                            f"engine preload failed: {_preload_failure_text(failures)}"
+                        )
+                    if preloading:
+                        # mlx-vlm >= 0.8 binds the port and serves /health while
+                        # the startup preload downloads/loads weights. Ready is
+                        # when the preload finishes, not when the bind happens.
+                        last = RuntimeError("engine is still preloading the model")
+                        break
+                    return
+            except urllib.error.HTTPError as exc:
+                last = exc
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last = exc
         time.sleep(0.2)
     raise TimeoutError(f"engine on :{port} did not become healthy") from last
+
+
+_MISSING_MODULE = re.compile(r"ModuleNotFoundError: No module named '([^']+)'")
+
+
+def missing_module_hint(log_lines: list[dict[str, object]]) -> str:
+    """Install hint for the first missing module in child logs ('' when none).
+
+    `mlx-edge build` / `update` install engines with --no-deps, so an engine
+    that grows a new server dependency dies at import with this error.
+    """
+    for row in log_lines:
+        match = _MISSING_MODULE.search(str(row.get("text") or ""))
+        if match:
+            module = match.group(1)
+            return (
+                f"engine child is missing module {module!r} — install it into the "
+                f"env (uv pip install {module}) or re-run uv pip install -r requirements.txt"
+            )
+    return ""
