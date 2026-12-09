@@ -28,11 +28,10 @@ conda activate edge
 git clone https://github.com/milljm/bleeding-edge-mlx-server.git
 cd bleeding-edge-mlx-server
 uv pip install -r requirements.txt
-edge-gui
 ```
 
-`edge-gui` starts the gateway and the studio on the same host/port and opens a
-browser. Headless (no GUI): `mlx-edge serve --host 127.0.0.1 --port 8080`.
+> [!IMPORTANT]  
+> In order for any `mlx-edge`, `edge-gui` command to function, you must be in the `edge` Conda environment: `conda activate edge`
 
 ## Syntax
 
@@ -52,16 +51,33 @@ mlx-edge which
 mlx-edge engines
 ```
 
-### Run a not-yet-merged PR
-
-New architectures often land in a GitHub PR days before they merge. Overlay
-someone's `mlx-vlm` PR without waiting:
+Common Example Usage:
 
 ```bash
-mlx-edge build mlx-vlm#42
+conda activate edge   # if not already activated
+HF_TOKEN=hf_YOUR-HUGGINGFACE-TOKEN edge-gui --host 0.0.0.0
 ```
 
-`mlx-edge build --help` prints the mlx-lm and mlx-vlm pull URLs.
+> [!NOTE]
+> *`HF_TOKEN` is optional. Supplying a token allows you to pull models from Hugging Face from within the Edge GUI.
+> `--host 0.0.0.0` binds to your LAN address (allows access from any device).*
+
+### Run a not-yet-merged PR
+
+New model architectures often land with no support in mainstream applications (LM Studio, Ollama, etc).
+The whole reason why I built Edge.
+
+```bash
+conda activate edge   # if not already activated
+mlx-edge build mlx-vlm#2897
+mlx-edge build mlx-lm#1398
+```
+The above would install PR versions of the following engines: [mlx-vlm#2897](https://github.com/Neywa-Labs/mlx-vlm/pull/2897), [mlx-lm#1398](https://github.com/ml-explore/mlx-lm/pull/1398)
+
+*(Examples only at the time of this writing. Both are likely merged and fully supported)*
+
+> [!NOTE]
+> Run `mlx-edge build --help` to see additional examples.
 
 ## Docs
 
