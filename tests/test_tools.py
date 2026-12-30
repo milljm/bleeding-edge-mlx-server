@@ -8,7 +8,7 @@ import json
 import unittest
 
 from mlx_edge.channels import HarmonyFilter, rewrite_completion_payload
-from mlx_edge.tools import extract_tool_markup, parse_minimax_xml
+from mlx_edge.tools import extract_tool_markup, incomplete_tool_start, parse_minimax_xml
 
 
 class ToolParseTests(unittest.TestCase):
@@ -35,6 +35,70 @@ class ToolParseTests(unittest.TestCase):
         self.assertEqual(cleaned.strip(), "")
         self.assertEqual(calls[0]["function"]["name"], "write_to_file")
         self.assertIn("a.py", calls[0]["function"]["arguments"])
+
+    def test_qwen3_coder_xml(self):
+        # MiMo-V2.6 style: the tool-call token wraps function=/parameter= XML.
+        # Tokens are built by concat so this file carries no literal markup.
+        tc, end = "<tool_" + "call>", "</tool_" + "call>"
+        raw = (
+            tc
+            + "<function=serena__initial_instructions></function>"
+            + end
+            + "\n"
+            + tc
+            + "<function=serena__activate_project>"
+            + "<parameter=project>/Users/milljm/projects/dynamic-rag-chat</parameter>"
+            + "</function>"
+            + end
+        )
+        cleaned, calls = extract_tool_markup(raw)
+        self.assertEqual(cleaned.strip(), "")
+        self.assertEqual(
+            [c["function"]["name"] for c in calls],
+            ["serena__initial_instructions", "serena__activate_project"],
+        )
+        self.assertEqual(calls[0]["function"]["arguments"], "{}")
+        args = json.loads(calls[1]["function"]["arguments"])
+        self.assertEqual(args["project"], "/Users/milljm/projects/dynamic-rag-chat")
+
+    def test_qwen3_coder_multiline(self):
+        tc, end = "<tool_" + "call>", "</tool_" + "call>"
+        raw = (
+            "Reading now. "
+            + tc
+            + "<function=read_file>\n<parameter=path>\nsrc/app.py\n</parameter>\n</function>"
+            + end
+        )
+        cleaned, calls = extract_tool_markup(raw)
+        self.assertEqual(cleaned.strip(), "Reading now.")
+        self.assertEqual(calls[0]["function"]["name"], "read_file")
+        self.assertEqual(json.loads(calls[0]["function"]["arguments"])["path"], "src/app.py")
+
+    def test_qwen3_coder_stream_split(self):
+        tc, end = "<tool_" + "call>", "</tool_" + "call>"
+        filt = HarmonyFilter()
+        content: list[str] = []
+        for chunk in (
+            "Checking. ",
+            tc + "<function=read_file>",
+            "<parameter=path>src/app.py",
+            "</parameter></function>" + end,
+        ):
+            visible, _ = filt.push(chunk)
+            content.append(visible)
+        tail, _ = filt.flush()
+        content.append(tail)
+        self.assertEqual("".join(content).strip(), "Checking.")
+        self.assertEqual(filt.tool_calls[0]["function"]["name"], "read_file")
+        self.assertEqual(json.loads(filt.tool_calls[0]["function"]["arguments"])["path"], "src/app.py")
+
+    def test_qwen3_coder_hold(self):
+        tc = "<tool_" + "call>"
+        buf = "text " + tc + "<function=serena__activate_pro"
+        hold = incomplete_tool_start(buf)
+        self.assertEqual(hold, len("text "))
+        self.assertIsNone(incomplete_tool_start("plain text, no markup here"))
+        self.assertIsNone(incomplete_tool_start(buf + "ject></function>done" + "</tool_" + "call>"))
 
     def test_harmony_function_call(self):
         raw = (

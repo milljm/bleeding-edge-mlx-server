@@ -34,7 +34,18 @@ basename (any case), `org/name`, or the path.
   `</think>` and only when the request actually has `tools`, so a MiniMax-M2
   chat without tools still streams token-by-token. If MiniMax never emits a
   closer, the buffered text is promoted back to `content` so the reply is not
-  empty. Embedding models return 400 here — use `/v1/embeddings`.
+  empty. Qwen3-Coder XML (`<function=name>` / `<parameter=key>`, as emitted by
+  MiMo-V2.6) is parsed the same way. Embedding models return 400 here — use
+  `/v1/embeddings`.
+
+  Tool-call parsing normally happens in the engine child, which picks a parser
+  from the model's chat template. When a template slips past that inference
+  (mlx-vlm infers from template markers and a variant can miss), pass a
+  `"tool_parser"` string in the request body to override it — the gateway
+  proxies it through and mlx-vlm validates it against its known parsers
+  (e.g. `"tool_parser": "qwen3_coder"` for MiMo-V2.6-Flash-RL). Without a
+  working child parser the raw markup would either fail the request or reach
+  the gateway unparsed, where the same formats are salvaged into `tool_calls`.
 
   A top-level `reasoning_effort` string controls reasoning depth where the
   checkpoint supports it. For lm engines the gateway folds it into

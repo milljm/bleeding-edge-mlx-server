@@ -1,4 +1,5 @@
-"""Parse MiniMax XML, Qwen <tool_call>, and Harmony tool markup into OpenAI tool_calls.
+"""Parse MiniMax XML, Qwen JSON, Qwen3-Coder XML, and Harmony tool markup into
+OpenAI tool_calls.
 
 MiniMax's tokenizer stores some tags as ``]<]name[>[`` (same family as
 ``]<]image[>[``) and mlx-lm often drops the ``<`` / ``</`` on ``invoke`` /
@@ -18,6 +19,14 @@ MINIMAX_BLOCK = re.compile(
     re.I | re.S,
 )
 QWEN_BLOCK = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+# Qwen3-Coder style (MiMo-V2.6 et al.): the tool-call token wraps XML-ish
+# blocks spelled ``function=name`` / ``parameter=key`` — no ``name=`` attribute.
+CODER_FUNC = re.compile(r"<function=([^<>\n]+)>(.*?)</function\s*>", re.I | re.S)
+CODER_PARAM = re.compile(
+    r"<parameter=([^<>\n]+)>(.*?)(?:</parameter\s*>|\Z)",
+    re.I | re.S,
+)
+
 INVOKE = re.compile(
     r'<invoke\s+name\s*=\s*["\']([^"\']+)["\']\s*>(.*?)</invoke>',
     re.I | re.S,
@@ -55,6 +64,7 @@ INCOMPLETE_SPECIAL = re.compile(
 OPEN_TAGS = (
     ("<minimax:tool_call>", "</minimax:tool_call>"),
     ("<tool_call>", "</tool_call>"),
+    ("<function=", "</function>"),
 )
 
 
@@ -198,8 +208,22 @@ def parse_qwen_json(blob: str) -> list[dict[str, Any]]:
     return [openai_tool_call(name.strip(), args)]
 
 
+def parse_qwen3_coder_xml(blob: str) -> list[dict[str, Any]]:
+    """Parse Qwen3-Coder XML blocks (MiMo-V2.6 style) into tool calls."""
+    out: list[dict[str, Any]] = []
+    for match in CODER_FUNC.finditer(blob):
+        name = match.group(1).strip()
+        if not name:
+            continue
+        args: dict[str, Any] = {}
+        for param in CODER_PARAM.finditer(match.group(2)):
+            args[param.group(1).strip()] = _parse_param_value(param.group(2))
+        out.append(openai_tool_call(name, args))
+    return out
+
+
 def extract_tool_markup(text: str) -> tuple[str, list[dict[str, Any]]]:
-    """Pull completed MiniMax / Qwen tool blocks out of assistant text."""
+    """Pull completed MiniMax / Qwen / Qwen3-Coder tool blocks out of text."""
     if not text:
         return "", []
     text = normalize_minimax_text(text)
@@ -213,8 +237,13 @@ def extract_tool_markup(text: str) -> tuple[str, list[dict[str, Any]]]:
         calls.extend(parse_qwen_json(match.group(1)))
         return ""
 
+    def coder_sub(match: re.Match[str]) -> str:
+        calls.extend(parse_qwen3_coder_xml(match.group(0)))
+        return ""
+
     cleaned = MINIMAX_BLOCK.sub(minimax_sub, text)
     cleaned = QWEN_BLOCK.sub(qwen_sub, cleaned)
+    cleaned = CODER_FUNC.sub(coder_sub, cleaned)
     # mlx-lm may skip the <minimax:tool_call> special token entirely, leaving
     # bare <invoke> blocks (or the same after repair_missing_brackets).
     # `]<]minimax[>[` is used as both opener and closer, so both become
@@ -225,6 +254,7 @@ def extract_tool_markup(text: str) -> tuple[str, list[dict[str, Any]]]:
         cleaned = INVOKE.sub("", cleaned)
     if calls:
         cleaned = re.sub(r"</?minimax:tool_call>", "", cleaned, flags=re.I)
+        cleaned = re.sub(r"</?tool_call>", "", cleaned, flags=re.I)
     return cleaned, calls
 
 
@@ -264,6 +294,8 @@ def incomplete_tool_start(buf: str) -> int | None:
         "<minimax:tool",
         "<minimax:",
         "<minimax",
+        "<function=",
+        "<function",
         "<invoke",
         "<invo",
         "<inv",
