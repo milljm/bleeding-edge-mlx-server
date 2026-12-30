@@ -201,7 +201,9 @@ def _incomplete_start(
     return min(starts) if starts else None
 
 
-class HarmonyFilter:
+class HarmonyFilter:  # pylint: disable=too-many-instance-attributes
+    """Streaming think/Harmony/tool-call filter; one instance per request."""
+
     def __init__(
         self,
         assume_analysis: bool = False,
@@ -293,6 +295,7 @@ class HarmonyFilter:
         self.saw_tools = True
 
     def push(self, text: str) -> tuple[str, str]:
+        """Consume one text chunk; returns (content, reasoning) emitted."""
         if not text:
             return "", ""
         if self.seen_native_reason:
@@ -348,6 +351,7 @@ class HarmonyFilter:
         return self._rewrite_channels(content_s, reasoning_s)
 
     def flush(self) -> tuple[str, str]:
+        """Emit everything held back; returns (content, reasoning)."""
         content: list[str] = []
         reasoning: list[str] = []
         if self.buf:
@@ -549,7 +553,7 @@ def assume_think_start(*names: str) -> bool:
     return "minimax" in blob
 
 
-def rewrite_choice_delta(delta: dict[str, Any], filt: HarmonyFilter) -> dict[str, Any] | None:
+def rewrite_choice_delta(delta: dict[str, Any], filt: HarmonyFilter) -> dict[str, Any] | None:  # pylint: disable=too-many-branches
     """Rewrite an OpenAI delta in-place. Returns the delta, or None to drop the event."""
     raw = delta.get("content")
     native_in = native_reasoning(delta)
@@ -624,6 +628,7 @@ def rewrite_message(
     replace_content: list[tuple[str, str]] | None = None,
     replace_reasoning: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
+    """Rewrite one non-streaming message: channels, tools, reasoning, replaces."""
     raw = message.get("content")
     native_reason = native_reasoning(message)
     needs_filter = isinstance(raw, str) and (
@@ -702,6 +707,7 @@ def rewrite_completion_payload(
     replace_content: list[tuple[str, str]] | None = None,
     replace_reasoning: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
+    """Apply the channel filter across a whole chat.completion payload."""
     choices = payload.get("choices")
     if not isinstance(choices, list):
         return payload

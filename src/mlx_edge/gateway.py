@@ -1,3 +1,4 @@
+# pylint: disable=too-many-lines  # one cohesive HTTP gateway; split tracked as debt
 """OpenAI-compatible gateway in front of hot-loaded mlx engines."""
 
 from __future__ import annotations
@@ -185,12 +186,10 @@ def _multipart_field(raw: bytes, name: str) -> str:
 
 
 def wants_stream(body: dict[str, Any]) -> bool:
-    value = body.get("stream")
-    if value is True or value == 1:
-        return True
-    if isinstance(value, str) and value.strip().lower() in {"true", "1", "yes"}:
-        return True
-    return False
+    """Whether the request asked for SSE streaming (settings-style truthiness)."""
+    from mlx_edge.prefs import truthy
+
+    return truthy(body.get("stream"))
 
 
 def request_has_tools(body: dict[str, Any]) -> bool:
@@ -233,21 +232,24 @@ def prepare_chat_body(body: dict[str, Any], item: LoadedModel) -> dict[str, Any]
 
 
 def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[BaseHTTPRequestHandler]:
+    """Build the GatewayHandler class bound to a ModelPool (and optional static dir)."""  # pylint: disable=too-many-statements
     web = Path(static_dir).resolve() if static_dir else None
     playground = PlaygroundStore()
 
     class GatewayHandler(BaseHTTPRequestHandler):
+        """OpenAI-compatible request handler; one class per pool instance."""
+
         timeout = ENGINE_TIMEOUT
 
-        def log_message(self, fmt: str, *args: object) -> None:
+        def log_message(self, format: str, *args: object) -> None:
             try:
-                rendered = fmt % args
-            except Exception:
-                rendered = str(fmt)
+                rendered = format % args
+            except Exception:  # pylint: disable=broad-exception-caught  # never let logging break a request
+                rendered = str(format)
             if _quiet_access(rendered):
                 return
             sys_stderr = __import__("sys").stderr
-            sys_stderr.write("%s - %s\n" % (self.address_string(), rendered))
+            sys_stderr.write(f"{self.address_string()} - {rendered}\n")
 
         def _cors(self) -> None:
             for key, value in CORS.items():
@@ -263,7 +265,7 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
             try:
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
-                return
+                pass
 
         def _bytes(self, payload: bytes, content_type: str, status: int = 200) -> None:
             self.send_response(status)
@@ -293,12 +295,13 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
                 return True
             return False
 
-        def do_OPTIONS(self) -> None:  # noqa: N802
+        def do_OPTIONS(self) -> None:
             self.send_response(204)
             self._cors()
             self.end_headers()
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:  # pylint: disable=too-many-branches,too-many-return-statements
+            """Route GET: health, model listings, prefs/progress/logs (+streams), static."""
             raw_path = urlparse(self.path).path
             path = raw_path.rstrip("/") or "/"
             if path == "/health":
@@ -371,7 +374,7 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
                 return
             self._json({"error": {"message": "Not found", "type": "invalid_request_error"}}, 404)
 
-        def do_PUT(self) -> None:  # noqa: N802
+        def do_PUT(self) -> None:
             path = urlparse(self.path).path.rstrip("/") or "/"
             if path in {"/v1/prefs", "/v1/studio"}:
                 self._prefs_save()
@@ -381,14 +384,15 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
                 return
             self._json({"error": {"message": "Not found", "type": "invalid_request_error"}}, 404)
 
-        def do_DELETE(self) -> None:  # noqa: N802
+        def do_DELETE(self) -> None:
             path = urlparse(self.path).path.rstrip("/") or "/"
             if path in {"/v1/playground", "/v1/chat/session"}:
                 self._playground_clear()
                 return
             self._json({"error": {"message": "Not found", "type": "invalid_request_error"}}, 404)
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:  # pylint: disable=too-many-branches,too-many-return-statements
+            """Route POST: load/unload/scan, hub control, chat/embeddings/rerank/image."""
             path = urlparse(self.path).path.rstrip("/") or "/"
             if path in {"/v1/load", "/v1/models/load"}:
                 self._load()
@@ -483,7 +487,7 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
 
             engines = {
                 engine_id: sorted(engine_features(engine_id))
-                for engine_id in ("lm", "vlm", "embed", "tts", "stt", "rerank", "image")
+                for engine_id in ("lm", "vlm", "embed", "tts", "stt", "audio", "rerank", "image")
             }
             self._json({"object": "edge.engine_features", "engines": engines})
 
@@ -524,7 +528,7 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
                 self._json({"error": {"message": str(extra), "type": "invalid_request_error"}}, 403)
             except ValueError as extra:
                 self._json({"error": {"message": str(extra), "type": "invalid_request_error"}}, 400)
-            except Exception as extra:  # noqa: BLE001
+            except Exception as extra:  # pylint: disable=broad-exception-caught  # last-resort 500 for hub download
                 self._json({"error": {"message": str(extra), "type": "server_error"}}, 500)
 
         def _hub_pause(self) -> None:
@@ -575,12 +579,15 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
             try:
                 self._json(delete_hub_repo(raw, pool=pool))
             except FileNotFoundError as extra:
-                self._json({"error": {"message": str(extra), "type": "invalid_request_error", "code": "model_not_found"}}, 404)
+                self._json(
+                    {"error": {"message": str(extra), "type": "invalid_request_error", "code": "model_not_found"}},
+                    404,
+                )
             except PermissionError as extra:
                 self._json({"error": {"message": str(extra), "type": "invalid_request_error"}}, 403)
             except ValueError as extra:
                 self._json({"error": {"message": str(extra), "type": "invalid_request_error"}}, 400)
-            except Exception as extra:  # noqa: BLE001
+            except Exception as extra:  # pylint: disable=broad-exception-caught  # last-resort 500 for hub delete
                 self._json({"error": {"message": str(extra), "type": "server_error"}}, 500)
 
         def _load(self) -> None:
@@ -592,14 +599,21 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
             engine = str(body.get("engine") or "lm")
             model = str(body.get("model") or "").strip()
             extra = body.get("args") or []
-            if engine not in {"lm", "vlm", "embed", "tts", "stt", "rerank", "image"}:
-                self._json({"error": {"message": "engine must be lm, vlm, embed, tts, stt, rerank, or image", "type": "invalid_request_error"}}, 400)
+            if engine not in {"lm", "vlm", "embed", "tts", "stt", "audio", "rerank", "image"}:
+                self._json(
+                    {"error": {"message": "engine must be lm, vlm, embed, tts, stt, audio, rerank, or image",
+                               "type": "invalid_request_error"}},
+                    400,
+                )
                 return
             if not model:
                 self._json({"error": {"message": "model is required", "type": "invalid_request_error"}}, 400)
                 return
             if not isinstance(extra, list) or not all(isinstance(x, str) for x in extra):
-                self._json({"error": {"message": "args must be a list of strings", "type": "invalid_request_error"}}, 400)
+                self._json(
+                    {"error": {"message": "args must be a list of strings", "type": "invalid_request_error"}},
+                    400,
+                )
                 return
             spawn_env, err = _load_env(engine, body.get("env"))
             if err is not None:
@@ -607,7 +621,7 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
                 return
             try:
                 item = pool.load(engine, model, extra, env=spawn_env)
-            except Exception as exc:  # noqa: BLE001 — surface engine spawn errors
+            except Exception as exc:  # pylint: disable=broad-exception-caught  # surface engine spawn errors
                 from mlx_edge.pool import annotate_load_error
 
                 self._json({"error": {"message": annotate_load_error(str(exc)), "type": "server_error"}}, 500)
@@ -640,7 +654,10 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
             if isinstance(body.get("dir"), str) and body.get("dir").strip():
                 dirs = [str(body["dir"]), *(dirs if isinstance(dirs, list) else [])]
             if not isinstance(dirs, list) or not all(isinstance(x, str) for x in dirs):
-                self._json({"error": {"message": "dirs must be a list of strings", "type": "invalid_request_error"}}, 400)
+                self._json(
+                    {"error": {"message": "dirs must be a list of strings", "type": "invalid_request_error"}},
+                    400,
+                )
                 return
             from mlx_edge.scan import scan_dirs
 
@@ -711,7 +728,7 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
                         self.wfile.flush()
                     pool.progress.wait(pool.progress.seq(), 1.0)
             except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
-                return
+                pass
 
         def _logs(self) -> None:
             qs = parse_qs(urlparse(self.path).query)
@@ -752,7 +769,7 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
                         self.wfile.flush()
                     pool.logs.wait(pool.logs.seq(), 1.0)
             except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
-                return
+                pass
 
         def _template_inspect(self) -> None:
             qs = parse_qs(urlparse(self.path).query)
@@ -830,7 +847,12 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
                 return None
             if item is None:
                 self._json(
-                    {"error": {"message": "No models loaded. mlx-edge load --engine lm --model …", "type": "server_error"}},
+                    {
+                        "error": {
+                            "message": "No models loaded. mlx-edge load --engine lm --model …",
+                            "type": "server_error",
+                        }
+                    },
                     503,
                 )
                 return None
@@ -1077,7 +1099,12 @@ class _Heartbeat:
             self._last = time.time()
 
 
-def _wait_io(child_sock: socket.socket | None, handler: BaseHTTPRequestHandler, job: Inflight | None, idle: float = 0.2) -> str:
+def _wait_io(
+    child_sock: socket.socket | None,
+    handler: BaseHTTPRequestHandler,
+    job: Inflight | None,
+    idle: float = 0.2,
+) -> str:
     """'data' | 'abort' | 'disconnect' | 'timeout'."""
     if job is not None and job.abort.is_set():
         return "abort"
@@ -1111,10 +1138,13 @@ def _write_aborted_done(handler: BaseHTTPRequestHandler) -> None:
         handler.wfile.write(b"data: [DONE]\n\n")
         handler.wfile.flush()
     except (BrokenPipeError, ConnectionResetError, OSError):
-        return
+        pass
 
 
-def _proxy_to(
+# SSE proxy pipelines: the knob cluster mirrors the channels rewrite options and
+# the branch count is inherent to streaming/abort/progress interleaving.
+# Known complexity debt — do not grow; see .clinerules.
+def _proxy_to(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches,too-many-statements
     handler: BaseHTTPRequestHandler,
     item: LoadedModel,
     body: bytes,
@@ -1130,6 +1160,7 @@ def _proxy_to(
     job: Inflight | None = None,
     logs: Any = None,
 ) -> None:
+    """Relay one request to the engine child and copy its response (SSE if streamed)."""
     headers = {
         key: value
         for key, value in handler.headers.items()
@@ -1297,7 +1328,12 @@ def _arm_timeout(sock: socket.socket | None, seconds: float) -> None:
         return
 
 
-def _read_body(resp: http.client.HTTPResponse, handler: BaseHTTPRequestHandler, job: Inflight | None, child_sock: socket.socket | None) -> bytes | None:
+def _read_body(
+    resp: http.client.HTTPResponse,
+    handler: BaseHTTPRequestHandler,
+    job: Inflight | None,
+    child_sock: socket.socket | None,
+) -> bytes | None:
     _arm_timeout(child_sock, 0.2)
     chunks: list[bytes] = []
     while True:
@@ -1327,7 +1363,7 @@ def _is_done_frame(frame: str) -> bool:
     return False
 
 
-def _pipe_sse(
+def _pipe_sse(  # pylint: disable=too-many-arguments,too-many-positional-arguments,too-many-locals,too-many-branches,too-many-statements
     handler: BaseHTTPRequestHandler,
     resp: Any,
     tracker: ProgressTracker | None,
@@ -1483,7 +1519,9 @@ def _rewrite_sse_frame(frame: str, filt: HarmonyFilter) -> str | None:
         # mlx-lm prefill keepalives are comment-only. OpenAI clients ignore
         # comments for idle timers, so attach an empty delta.
         if any(line.lstrip().startswith(":") for line in lines):
-            ping = json.dumps({"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": None}]})
+            ping = json.dumps(
+                {"object": "chat.completion.chunk", "choices": [{"index": 0, "delta": {}, "finish_reason": None}]}
+            )
             return "\n".join(list(lines) + [f"data: {ping}"])
         return frame
     payload = "\n".join(data_lines)
@@ -1514,6 +1552,7 @@ def serve_forever(
     port: int,
     static_dir: Path | str | None = None,
 ) -> None:
+    """Bind the gateway and block until interrupted; the pool outlives requests."""
     httpd = ThreadingHTTPServer((host, port), make_handler(pool, static_dir=static_dir))
     httpd.timeout = ENGINE_TIMEOUT
     try:

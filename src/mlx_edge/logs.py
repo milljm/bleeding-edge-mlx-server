@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import re
-import threading
 import time
 from collections import deque
 from typing import Any
+
+from mlx_edge.seqsync import SequencedCondition
 
 LEVEL_ERROR = re.compile(r"\b(error|exception|traceback|failed|fail)\b", re.I)
 LEVEL_WARN = re.compile(r"\b(warn(ing)?)\b", re.I)
@@ -34,6 +35,7 @@ _RE_GUI_POLL = re.compile(r"\bGET /v1/(?:progress|logs|host)(?:/|\?|\s)", re.I)
 
 
 def classify(text: str) -> str:
+    """Level bucket for one log line: debug/error/warn/progress/http/info."""
     if text.startswith("DEBUG tok"):
         return "debug"
     if LEVEL_ERROR.search(text):
@@ -52,29 +54,21 @@ def is_noise(text: str) -> bool:
     line = text.strip()
     if not line:
         return True
-    if _RE_CACHE.match(line) or _RE_CACHE_ROW.match(line):
-        return True
-    if _RE_LOOPBACK_HTTP.search(line):
+    if _RE_CACHE.match(line) or _RE_CACHE_ROW.match(line) or _RE_LOOPBACK_HTTP.search(line):
         return True
     if _RE_GUI_POLL.search(line):
         return True
     tiny = _RE_TINY_PREFILL.search(line)
     if tiny and int(tiny.group(2)) <= 1:
         return True
-    if _RE_MAX_TOKENS_1.search(line):
-        return True
-    if _RE_CHAT_WARM.search(line):
-        return True
-    if _RE_EMBED_KEEP_HOT.search(line) and "embed" in line.lower():
-        return True
-    if _RE_ONE_TOKEN_CAP.search(line):
+    if _RE_MAX_TOKENS_1.search(line) or _RE_CHAT_WARM.search(line) or _RE_ONE_TOKEN_CAP.search(line):
         return True
     if _RE_PREFILL_NINE.search(line):
         return True
-    return False
+    return bool(_RE_EMBED_KEEP_HOT.search(line) and "embed" in line.lower())
 
 
-def token_debug_lines(frame: str) -> list[str]:
+def token_debug_lines(frame: str) -> list[str]:  # pylint: disable=too-many-branches
     """One log line per raw channel field in an engine SSE frame or JSON body."""
     out: list[str] = []
     payloads: list[str] = []
@@ -136,14 +130,15 @@ def emit_token_debug(logs: Any, model: str, engine: str, frame: str) -> None:
         logs.append(model, engine, line)
 
 
-class LogBuffer:
+class LogBuffer(SequencedCondition):
+    """Bounded thread-safe ring buffer of engine log rows with a sequence watermark."""
+
     def __init__(self, maxlen: int = 12000) -> None:
-        self._lock = threading.RLock()
-        self._cv = threading.Condition(self._lock)
+        super().__init__()
         self._lines: deque[dict[str, Any]] = deque(maxlen=maxlen)
-        self._seq = 0
 
     def append(self, model: str, engine: str, text: str) -> None:
+        """Classify, stamp, and append one line; blank/noisy lines are dropped."""
         line = text.rstrip("\n")
         if not line or is_noise(line):
             return
@@ -162,6 +157,7 @@ class LogBuffer:
             self._cv.notify_all()
 
     def snapshot(self, model: str | None = None, after: int = 0, limit: int = 500) -> dict[str, Any]:
+        """Filtered view: model substring, seq watermark, tail limit."""
         with self._lock:
             rows = list(self._lines)
             seq = self._seq
@@ -174,19 +170,7 @@ class LogBuffer:
             rows = rows[-limit:]
         return {"object": "edge.logs", "seq": seq, "lines": rows}
 
-    def wait(self, seq: int, timeout: float) -> int:
-        with self._cv:
-            if self._seq != seq:
-                return self._seq
-            self._cv.wait(timeout)
-            return self._seq
-
-    def seq(self) -> int:
-        with self._lock:
-            return self._seq
-
     def clear(self) -> None:
         with self._cv:
             self._lines.clear()
-            self._seq += 1
-            self._cv.notify_all()
+            self._bump()

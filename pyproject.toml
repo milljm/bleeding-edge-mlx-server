@@ -30,6 +30,53 @@ Issues = "https://github.com/milljm/bleeding-edge-mlx-server/issues"
 mlx-edge = "mlx_edge.cli:main"
 edge-gui = "mlx_edge.cli:gui_main"
 
+[project.optional-dependencies]
+dev = ["pylint>=4,<5"]
+
+# Quality gate: `python -m pylint src/mlx_edge tests` must stay >= 9.5 (CI enforces it).
+# Keep this config the single source of truth; allowances below are deliberate,
+# documented project patterns — do not grow the disable list casually.
+[tool.pylint.main]
+fail-under = 9.5
+py-version = "3.10"
+
+[tool.pylint.format]
+max-line-length = 120
+# Flag real duplication; shorter repeats are API idioms (e.g. constructing
+# HarmonyFilter with its option kwargs from gateway and channels).
+min-similarity-lines = 10
+
+[tool.pylint.basic]
+# BaseHTTPRequestHandler dispatch contract requires these exact names.
+good-names = ["i", "j", "k", "e", "f", "_",
+              "do_GET", "do_POST", "do_PUT", "do_DELETE", "do_OPTIONS", "do_HEAD", "do_PATCH"]
+# Terse-stdlib convention: short functions are self-documenting; longer ones
+# (>= this many statements) must carry a docstring.
+docstring-min-length = 10
+
+[tool.pylint.design]
+# This codebase runs long streaming pipelines (SSE proxying, scan, CLI dispatch);
+# limits are raised from pylint defaults to the observed sane ceiling.
+max-args = 7
+max-positional-arguments = 7
+max-locals = 22
+max-branches = 14
+max-statements = 65
+max-returns = 9
+max-attributes = 10
+
+[tool.pylint."messages control"]
+disable = [
+  # Intentional pattern (see CONTRIBUTING.md): lazy imports keep CLI startup fast
+  # and let optional engine deps (mlx, mlx_audio, numpy) degrade gracefully.
+  "import-outside-toplevel",
+]
+
+[tool.pylint.variables]
+# `format` is the parameter name BaseHTTPRequestHandler.log_message mandates;
+# quiet overrides accept it without using it.
+ignored-argument-names = "_.*|^ignored_|^unused_|^format$"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

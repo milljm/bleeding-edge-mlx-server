@@ -18,6 +18,7 @@ from typing import Callable
 
 from mlx_edge.engines import get_engine
 from mlx_edge.logs import LogBuffer
+from mlx_edge.modelnames import names_match, normalize_name
 from mlx_edge.progress import ProgressTracker
 from mlx_edge.scan import context_window
 from mlx_edge.templates import template_for_spawn
@@ -35,6 +36,7 @@ def strip_bind_args(extra: list[str]) -> list[str]:
 
 
 def strip_named_args(extra: list[str], names: set[str]) -> list[str]:
+    """Drop --flag and --flag=value occurrences from an engine arg list."""
     out: list[str] = []
     skip = False
     prefixes = tuple(name + "=" for name in names)
@@ -51,11 +53,8 @@ def strip_named_args(extra: list[str], names: set[str]) -> list[str]:
     return out
 
 
-def normalize_name(name: str) -> str:
-    return name.strip().replace("\\", "/").rstrip("/").lower()
-
-
 def basename_id(path: str) -> str:
+    """Repo name for a Hugging Face hub snapshot path; plain basename otherwise."""
     p = Path(path.replace("\\", "/").rstrip("/"))
     # Hugging Face hub checkout is .../models--org--name/snapshots/<sha>.
     # Advertise the repo name, not the commit.
@@ -91,18 +90,6 @@ def names_for(item: "LoadedModel") -> list[str]:
         Path(item.model.replace("\\", "/").rstrip("/")).name,
     ]
     return [n for n in out if n]
-
-
-def names_match(left: str, right: str) -> bool:
-    a = normalize_name(left)
-    b = normalize_name(right)
-    if not a or not b:
-        return False
-    if a == b:
-        return True
-    if a.endswith("/" + b) or b.endswith("/" + a):
-        return True
-    return a.split("/")[-1] == b.split("/")[-1]
 
 
 def annotate_load_error(message: str) -> str:
@@ -161,6 +148,7 @@ def owned_by(engine: str) -> str:
         "embed": "mlx-embed",
         "tts": "mlx-tts",
         "stt": "mlx-stt",
+        "audio": "mlx-audio",
         "rerank": "mlx-rerank",
         "image": "mlx-image",
     }.get(engine, "mlx-lm")
@@ -168,6 +156,8 @@ def owned_by(engine: str) -> str:
 
 @dataclass
 class LoadedModel:
+    """One loaded child server: identity, port, proc, and OpenAI/LM Studio rows."""
+
     id: str
     engine: str
     model: str
@@ -188,6 +178,7 @@ class LoadedModel:
             self.context = context_window(self.model)
 
     def as_openai(self) -> dict[str, object]:
+        """OpenAI /v1/models row, with capability flags per engine kind."""
         row: dict[str, object] = {
             "id": self.public_id,
             "object": "model",
@@ -207,6 +198,8 @@ class LoadedModel:
             row["capabilities"] = {"speech": True}
         elif self.engine == "stt":
             row["capabilities"] = {"transcription": True}
+        elif self.engine == "audio":
+            row["capabilities"] = {"audio_input": True, "function_calling": False, "tool_use": False}
         elif self.engine == "rerank":
             row["capabilities"] = {"rerank": True}
         elif self.engine == "image":
@@ -220,6 +213,7 @@ class LoadedModel:
         return row
 
     def as_lmstudio(self) -> dict[str, object]:
+        """LM Studio /api/v0/models row shape."""
         kind = {
             "lm": "llm",
             "vlm": "vlm",
@@ -246,6 +240,7 @@ class LoadedModel:
             "tool_use": self.engine in {"lm", "vlm"},
             "speech": self.engine == "tts",
             "transcription": self.engine == "stt",
+            "audio_input": self.engine == "audio",
             "rerank": self.engine == "rerank",
             "image_generation": self.engine == "image",
         }
@@ -293,12 +288,15 @@ def warmup_engine(item: LoadedModel, timeout: float = 120.0) -> None:
         payload: dict[str, object] = {"model": item.model, "input": "ok"}
         path = "/v1/embeddings"
     elif item.engine == "tts":
-        payload = {"model": item.model, "input": "ok"}
+        # wav needs no ffmpeg; the warmup only compiles Metal graphs.
+        payload = {"model": item.model, "input": "ok", "response_format": "wav"}
         path = "/v1/audio/speech"
     elif item.engine == "rerank":
         payload = {"model": item.model, "query": "ok", "documents": ["ok"]}
         path = "/v1/rerank"
-    elif item.engine in {"stt", "image"}:
+    elif item.engine in {"stt", "image", "audio"}:
+        # stt/image have no chat warmup; the audio server self-warms a silent
+        # clip at startup (before /health binds) so wait_healthy covers it.
         return
     else:
         payload = {
@@ -365,6 +363,8 @@ class Inflight:
 
 
 class ModelPool:
+    """Owns child server processes: load/unload, name resolution, abort, logs."""
+
     def __init__(
         self,
         spawn: SpawnFn | None = None,
@@ -384,6 +384,7 @@ class ModelPool:
         return sorted(self._models.values(), key=lambda m: m.started_at)
 
     def resolve(self, name: str | None) -> LoadedModel | None:
+        """Match a user-supplied name against loaded models; None when absent."""
         loaded = self.list()
         if not loaded:
             return None
@@ -402,6 +403,7 @@ class ModelPool:
         extra: list[str] | None = None,
         env: dict[str, str] | None = None,
     ) -> LoadedModel:
+        """Spawn one engine child, wait until healthy, register it (dup unloaded)."""
         extra = list(extra or [])
         spawn_env = {str(k): str(v) for k, v in (env or {}).items() if isinstance(v, (str, int, float, bool))}
         if engine == "lm":
@@ -480,11 +482,11 @@ class ModelPool:
                         if not text.endswith("\n"):
                             sys.stderr.write("\n")
                         sys.stderr.flush()
-                    except Exception:
+                    except Exception:  # pylint: disable=broad-exception-caught  # console echo must never break the pump
                         pass
                     logs.append(public_id, engine, text)
                     progress.ingest_log(public_id, engine, text)
-            except Exception:
+            except Exception:  # pylint: disable=broad-exception-caught  # log pump must never kill the request thread
                 pass
 
         threading.Thread(target=run, name=f"mlx-edge-log-{public_id}", daemon=True).start()
@@ -598,6 +600,7 @@ def wait_healthy(
     proc: subprocess.Popen[bytes] | None = None,
     timeout: float = 600.0,
 ) -> None:
+    """Block until /health or /v1/models answers; raise when the child dies."""
     urls = (
         f"http://127.0.0.1:{port}/health",
         f"http://127.0.0.1:{port}/v1/models",

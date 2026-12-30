@@ -49,6 +49,8 @@ def _clean_metrics(raw: Any) -> dict[str, Any] | None:
 
 
 class PlaygroundStore:
+    """Bounded in-memory playground session (latest turns, thread-safe)."""
+
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._turns: list[dict[str, Any]] = []
@@ -58,6 +60,7 @@ class PlaygroundStore:
             return list(self._turns)
 
     def put(self, turns: list[Any]) -> list[dict[str, Any]]:
+        """Replace the session with cleaned turns (latest MAX_TURNS kept)."""
         cleaned: list[dict[str, Any]] = []
         for item in turns:
             row = _clean_turn(item)

@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.prefs."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import json
 import tempfile
 import unittest
@@ -91,7 +97,10 @@ class PrefsTests(unittest.TestCase):
         prefs = {"flagsByModel": {"GLM-5.3-Flash-MLX-6bit": {"logLevel": "DEBUG"}}}
         self.assertTrue(debug_tokens_enabled(["GLM-5.3-Flash-MLX-6bit"], prefs))
         self.assertFalse(
-            debug_tokens_enabled(["GLM-5.3-Flash-MLX-6bit"], {"flagsByModel": {"GLM-5.3-Flash-MLX-6bit": {"logLevel": "INFO"}}})
+            debug_tokens_enabled(
+                ["GLM-5.3-Flash-MLX-6bit"],
+                {"flagsByModel": {"GLM-5.3-Flash-MLX-6bit": {"logLevel": "INFO"}}},
+            )
         )
 
 

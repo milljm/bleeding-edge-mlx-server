@@ -59,6 +59,7 @@ OPEN_TAGS = (
 
 
 def openai_tool_call(name: str, arguments: Any, index: int | None = None) -> dict[str, Any]:
+    """Build one OpenAI tool_calls row with a fresh call id."""
     if isinstance(arguments, (dict, list)):
         args = json.dumps(arguments, ensure_ascii=False)
     else:
@@ -181,6 +182,7 @@ def parse_minimax_xml(blob: str) -> list[dict[str, Any]]:
 
 
 def parse_qwen_json(blob: str) -> list[dict[str, Any]]:
+    """Parse one Qwen `<tool_call>{"name": …}` JSON blob into a tool call."""
     try:
         obj = json.loads(blob)
     except json.JSONDecodeError:

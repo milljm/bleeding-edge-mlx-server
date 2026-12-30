@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.scan."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import json
 import tempfile
 import unittest
@@ -103,9 +109,9 @@ class ScanTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (stt / "model.safetensors").write_bytes(b"w")
-            omni = root / "mlx-community" / "Qwen2-Audio-7B"
-            omni.mkdir(parents=True)
-            (omni / "config.json").write_text(
+            audio_lm = root / "mlx-community" / "Qwen2-Audio-7B"
+            audio_lm.mkdir(parents=True)
+            (audio_lm / "config.json").write_text(
                 json.dumps({
                     "model_type": "qwen2_audio",
                     "audio_config": {"hidden_size": 16},
@@ -113,11 +119,13 @@ class ScanTests(unittest.TestCase):
                 }),
                 encoding="utf-8",
             )
-            (omni / "model.safetensors").write_bytes(b"w")
+            (audio_lm / "model.safetensors").write_bytes(b"w")
             models = {m["repo"]: m for m in list_models(str(root))}
             self.assertEqual(models["mlx-community/Kokoro-82M"]["engine"], "tts")
             self.assertEqual(models["mlx-community/whisper-tiny-mlx"]["engine"], "stt")
-            self.assertEqual(models["mlx-community/Qwen2-Audio-7B"]["engine"], "vlm")
+            # qwen2_audio is an audio-LM: mlx-audio serves it over chat
+            # completions; mlx-vlm has no such architecture.
+            self.assertEqual(models["mlx-community/Qwen2-Audio-7B"]["engine"], "audio")
 
     def test_rerank_and_image_detection(self):
         with tempfile.TemporaryDirectory() as tmp:

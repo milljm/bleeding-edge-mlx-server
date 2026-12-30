@@ -50,7 +50,9 @@ ENGINES: dict[str, Engine] = {
         repo="https://github.com/Blaizzy/mlx-audio.git",
         owner_repo="Blaizzy/mlx-audio",
         compiled=False,
-        server_module=None,
+        # Edge-owned child (stdlib server; imports mlx_audio in the child only)
+        # serving audio-LM checkpoints (qwen2_audio) over /v1/chat/completions.
+        server_module="mlx_edge.audio_server",
     ),
     "mlx": Engine(
         id="mlx",
@@ -68,6 +70,7 @@ PYTHON_ENGINES = ("lm", "vlm", "audio")
 
 
 def get_engine(name: str) -> Engine:
+    """Resolve an engine id or alias (mlx-lm, tts, stt…) to its Engine entry."""
     key = name.lower()
     aliases = {
         "mlx-lm": "lm",
@@ -137,6 +140,7 @@ def engine_features(engine_id: str) -> frozenset[str]:
                 capture_output=True,
                 text=True,
                 timeout=FEATURE_PROBE_TIMEOUT,
+                check=False,
             )
             if proc.returncode == 0:
                 names = set(json.loads(proc.stdout.strip() or "[]"))

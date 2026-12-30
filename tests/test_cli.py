@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.cli."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import io
 import json
 import tempfile
@@ -64,7 +70,10 @@ class CliTests(unittest.TestCase):
 
     def test_serve_parses_preload_flags(self):
         parser = build_parser()
-        args = parser.parse_args(["serve", "--lm", "qwen", "--vlm", "qwen-vl", "--lm", "llama", "--embed", "bge", "--tts", "kokoro", "--stt", "whisper", "--rerank", "qwen-rerank", "--image", "flux"])
+        args = parser.parse_args([
+            "serve", "--lm", "qwen", "--vlm", "qwen-vl", "--lm", "llama", "--embed", "bge",
+            "--tts", "kokoro", "--stt", "whisper", "--rerank", "qwen-rerank", "--image", "flux",
+        ])
         self.assertEqual(args.lm, ["qwen", "llama"])
         self.assertEqual(args.vlm, ["qwen-vl"])
         self.assertEqual(args.embed, ["bge"])

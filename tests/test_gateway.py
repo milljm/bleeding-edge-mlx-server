@@ -1,3 +1,10 @@
+"""Tests for mlx_edge.gateway."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
+import base64
 import json
 import threading
 import time
@@ -144,8 +151,26 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("positive integer", (body.get("error") or {}).get("message", ""))
 
+    def test_load_accepts_audio_engine(self):
+        status, body = self._json(
+            "POST",
+            "/v1/load",
+            {"engine": "audio", "model": "mlx-community/Qwen2-Audio-7B-Instruct-4bit"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("ok"))
+        item = self.pool.resolve("Qwen2-Audio-7B-Instruct-4bit")
+        self.assertEqual(item.engine, "audio")
+
+    def test_load_rejects_unknown_engine(self):
+        status, body = self._json("POST", "/v1/load", {"engine": "llama.cpp", "model": "m"})
+        self.assertEqual(status, 400)
+        self.assertIn("engine must be", (body.get("error") or {}).get("message", ""))
+
     def test_engine_features_endpoint(self):
-        features = lambda engine_id: frozenset({"apc"}) if engine_id == "vlm" else frozenset()  # noqa: E731
+        def features(engine_id: str) -> frozenset:
+            return frozenset({"apc"}) if engine_id == "vlm" else frozenset()
+
         with mock.patch("mlx_edge.engines.engine_features", side_effect=features):
             status, body = self._json("GET", "/v1/engine-features")
         self.assertEqual(status, 200)
@@ -154,6 +179,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(engines_map.get("vlm"), ["apc"])
         self.assertEqual(engines_map.get("lm"), [])
         self.assertIn("tts", engines_map)
+        self.assertIn("audio", engines_map)
 
     def test_health_lists_pool(self):
         self._json("POST", "/v1/load", {"engine": "lm", "model": "a"})
@@ -232,7 +258,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -345,7 +371,7 @@ class GatewayTests(unittest.TestCase):
         from unittest import mock
 
         with mock.patch("mlx_edge.hub.token_set", return_value=False):
-            status, body = self._json("POST", "/v1/hub/search", {"query": "Qwen/Qwen3-8B"})
+            status, _ = self._json("POST", "/v1/hub/search", {"query": "Qwen/Qwen3-8B"})
         self.assertEqual(status, 403)
 
     def test_playground_ram_roundtrip(self):
@@ -385,7 +411,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -426,6 +452,102 @@ class GatewayTests(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
 
+    def test_audio_engine_chat_proxy_and_speech_rejection(self):
+        """`audio` models take chat completions (input_audio parts pass through)."""
+        from http.server import BaseHTTPRequestHandler
+
+        from mlx_edge.pool import LoadedModel
+
+        recorded: dict = {}
+
+        class RecHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length") or 0)
+                recorded["path"] = self.path
+                recorded["body"] = json.loads(self.rfile.read(length).decode() or "{}")
+                payload = json.dumps(
+                    {
+                        "id": "chatcmpl-a",
+                        "object": "chat.completion",
+                        "model": "x",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {"role": "assistant", "content": "jazz trio"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                    }
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        engine_port = free_port()
+        httpd = ThreadingHTTPServer(("127.0.0.1", engine_port), RecHandler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        path = "/models/mlx-community/Qwen2-Audio-7B-Instruct-4bit"
+        audio_part = {
+            "type": "input_audio",
+            "input_audio": {"data": base64.b64encode(b"RIFF-fake").decode(), "format": "wav"},
+        }
+        try:
+            item = LoadedModel(
+                id="Qwen2-Audio-7B-Instruct-4bit",
+                engine="audio",
+                model=path,
+                port=engine_port,
+                started_at=0.0,
+                public_id="Qwen2-Audio-7B-Instruct-4bit",
+            )
+            self.pool._models[item.id] = item
+            status, body = self._json(
+                "POST",
+                "/v1/chat/completions",
+                {
+                    "model": "Qwen2-Audio-7B-Instruct-4bit",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": 'Audio "song.mp3", segment covering 0:30-1:00 (2 of 3). Name the genre.',
+                                },
+                                audio_part,
+                            ],
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(recorded["path"], "/v1/chat/completions")
+            sent = recorded["body"]
+            self.assertEqual(sent["model"], path)
+            content = sent["messages"][0]["content"]
+            self.assertIsInstance(content, list)
+            self.assertEqual(content[1]["type"], "input_audio")
+            self.assertEqual(content[1]["input_audio"]["data"], audio_part["input_audio"]["data"])
+            self.assertEqual(body["choices"][0]["message"]["content"], "jazz trio")
+
+            # The dedicated speech endpoint refuses audio-LM checkpoints.
+            status, body = self._json(
+                "POST",
+                "/v1/audio/speech",
+                {"model": "Qwen2-Audio-7B-Instruct-4bit", "input": "hello"},
+            )
+            self.assertEqual(status, 400)
+            self.assertIn("speech", (body.get("error") or {}).get("message", ""))
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
     def test_progress_idle_then_prefill_from_keepalive(self):
         from http.server import BaseHTTPRequestHandler
         import time
@@ -435,7 +557,7 @@ class GatewayTests(unittest.TestCase):
         started = threading.Event()
 
         class SlowStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -517,7 +639,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class MiniMaxStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -575,7 +697,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class ReasonDump(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -642,7 +764,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class ReasonDump(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -709,7 +831,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class MiniMaxStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -776,7 +898,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class ThinkStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -833,7 +955,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class ConfigIStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -898,7 +1020,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -937,7 +1059,7 @@ class GatewayTests(unittest.TestCase):
         seen = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -957,11 +1079,15 @@ class GatewayTests(unittest.TestCase):
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         try:
-            item = LoadedModel(id="demo", engine="lm", model="/m/demo", port=engine_port, started_at=0.0, public_id="demo")
+            item = LoadedModel(
+                id="demo", engine="lm", model="/m/demo", port=engine_port, started_at=0.0, public_id="demo"
+            )
             self.pool._models[item.id] = item
             req = urllib.request.Request(
                 self.base + "/v1/chat/completions",
-                data=json.dumps({"model": "demo", "messages": [{"role": "user", "content": "hi"}], "stream": True}).encode(),
+                data=json.dumps(
+                    {"model": "demo", "messages": [{"role": "user", "content": "hi"}], "stream": True}
+                ).encode(),
                 method="POST",
                 headers={"Content-Type": "application/json"},
             )
@@ -985,7 +1111,7 @@ class GatewayTests(unittest.TestCase):
         )
 
         class ToolStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1054,7 +1180,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1118,7 +1244,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1178,7 +1304,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1251,7 +1377,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(idle["progress"], 0.0)
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1334,7 +1460,7 @@ class GatewayTests(unittest.TestCase):
             status, one = self._json("GET", "/v1/models/qwen3-8b-4bit")
             self.assertEqual(status, 200)
             self.assertEqual(one["max_context_length"], 40960)
-            status, missing = self._json("GET", "/v1/models/not-loaded")
+            status, _ = self._json("GET", "/v1/models/not-loaded")
             self.assertEqual(status, 404)
             status, native = self._json("GET", "/api/v0/models")
             self.assertEqual(status, 200)
@@ -1352,7 +1478,7 @@ class GatewayTests(unittest.TestCase):
         started = threading.Event()
 
         class SlowStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1410,7 +1536,7 @@ class GatewayTests(unittest.TestCase):
                 try:
                     with urllib.request.urlopen(req, timeout=8) as resp:
                         result["body"] = resp.read()
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:  # pylint: disable=broad-exception-caught  # record any failure
                     result["error"] = exc
 
             worker = threading.Thread(target=consume, daemon=True)
@@ -1439,7 +1565,7 @@ class GatewayTests(unittest.TestCase):
         started = threading.Event()
 
         class SlowStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1513,7 +1639,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class SlowStart(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1573,7 +1699,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class Stall(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1715,7 +1841,7 @@ class GatewayTests(unittest.TestCase):
         class EchoBody(BaseHTTPRequestHandler):
             seen: dict = {}
 
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802

@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.replace."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import unittest
 
 from mlx_edge.replace import LiteralReplacer, parse_replace_rules

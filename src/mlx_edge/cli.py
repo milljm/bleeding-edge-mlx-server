@@ -24,6 +24,31 @@ USER_AGENT = f"mlx-edge/{__version__}"
 PIN_PATH = Path.home() / ".config" / "mlx-edge" / "pins.json"
 GATEWAY_PATH = Path.home() / ".config" / "mlx-edge" / "gateway.json"
 
+# Engine kinds that can be preloaded via repeatable CLI flags, in help order.
+PRELOAD_KINDS = ("lm", "vlm", "embed", "tts", "stt", "audio", "rerank", "image")
+PRELOAD_LABELS = {
+    "lm": "mlx-lm",
+    "vlm": "mlx-vlm",
+    "embed": "embedding",
+    "tts": "TTS",
+    "stt": "STT",
+    "audio": "audio-LM",
+    "rerank": "reranker",
+    "image": "image-generation",
+}
+
+
+def _add_preload_args(parser: argparse.ArgumentParser) -> None:
+    """Add the shared --lm/--vlm/… repeatable preload flags (serve and edge-gui)."""
+    for kind in PRELOAD_KINDS:
+        parser.add_argument(
+            f"--{kind}",
+            action="append",
+            default=[],
+            metavar="MODEL",
+            help=f"preload an {PRELOAD_LABELS[kind]} model (repeatable)",
+        )
+
 
 def _tty() -> bool:
     return sys.stdout.isatty()
@@ -73,6 +98,7 @@ def http_json(url: str, timeout: float = 8.0) -> dict[str, Any] | None:
 
 
 def dist_info(dist_name: str) -> dict[str, Any]:
+    """Install facts for one dist: version, location, and source (git/pypi/conda/local)."""
     out: dict[str, Any] = {
         "installed": False,
         "version": None,
@@ -87,7 +113,8 @@ def dist_info(dist_name: str) -> dict[str, Any]:
         return out
     out["installed"] = True
     out["version"] = dist.version
-    out["location"] = str(dist.locate_file(""))
+    location = str(dist.locate_file(""))
+    out["location"] = location
     raw = dist.read_text("direct_url.json")
     if raw:
         try:
@@ -103,7 +130,7 @@ def dist_info(dist_name: str) -> dict[str, Any]:
             out["source"] = "local"
         else:
             out["source"] = "pypi"
-    elif os.environ.get("CONDA_PREFIX") and out["location"] and os.environ["CONDA_PREFIX"] in out["location"]:
+    elif os.environ.get("CONDA_PREFIX") and location and os.environ["CONDA_PREFIX"] in location:
         out["source"] = "conda"
     else:
         out["source"] = "unknown"
@@ -134,6 +161,7 @@ def pypi_latest(name: str) -> str | None:
 
 
 def cmd_status(args: argparse.Namespace) -> int:
+    """Print local engine installs against conda-forge / PyPI / git HEAD."""
     rows = []
     for engine in ENGINES.values():
         local = dist_info(engine.dist)
@@ -255,6 +283,7 @@ def _engine_from_url(url: str, engine_id: str | None) -> Engine:
 
 
 def cmd_build(args: argparse.Namespace) -> int:
+    """Install one engine from a git+ URL or unmerged PR overlay."""
     spec = (getattr(args, "spec", None) or "").strip()
     if not spec:
         sys.stdout.write(BUILD_EPILOG)
@@ -282,6 +311,7 @@ def cmd_build(args: argparse.Namespace) -> int:
 
 
 def cmd_update(args: argparse.Namespace) -> int:
+    """pip-install python engines from git HEAD (never the compiled mlx wheel)."""
     if args.pinned:
         pins = load_pins()
         if not pins:
@@ -326,6 +356,7 @@ def load_pins() -> dict[str, Any] | None:
 
 
 def cmd_pin(_args: argparse.Namespace) -> int:
+    """Write current engine SHAs to ~/.config/mlx-edge/pins.json for rollback."""
     engines = {}
     for key in PYTHON_ENGINES:
         engine = ENGINES[key]
@@ -360,7 +391,17 @@ def cmd_rollback(args: argparse.Namespace) -> int:
     return run(cmd, check=False).returncode
 
 
+def _collect_preloads(args: argparse.Namespace) -> list[tuple[str, str]]:
+    """(engine, model) pairs requested via the per-kind flags (--lm, --vlm, …)."""
+    preloads: list[tuple[str, str]] = []
+    for kind in PRELOAD_KINDS:
+        for model in getattr(args, kind, None) or []:
+            preloads.append((kind, model))
+    return preloads
+
+
 def cmd_serve(args: argparse.Namespace, rest: list[str]) -> int:
+    """Run the gateway headless (or with the Edge GUI) and preload requested models."""
     import threading
     import webbrowser
 
@@ -375,26 +416,16 @@ def cmd_serve(args: argparse.Namespace, rest: list[str]) -> int:
         print(red("GUI assets missing. Rebuild gui/ (npm run build:gui) and reinstall."), file=sys.stderr)
         return 1
 
-    preloads: list[tuple[str, str]] = []
-    for model in args.lm or []:
-        preloads.append(("lm", model))
-    for model in args.vlm or []:
-        preloads.append(("vlm", model))
-    for model in getattr(args, "embed", None) or []:
-        preloads.append(("embed", model))
-    for model in getattr(args, "tts", None) or []:
-        preloads.append(("tts", model))
-    for model in getattr(args, "stt", None) or []:
-        preloads.append(("stt", model))
-    for model in getattr(args, "rerank", None) or []:
-        preloads.append(("rerank", model))
-    for model in getattr(args, "image", None) or []:
-        preloads.append(("image", model))
+    preloads = _collect_preloads(args)
     if args.engine and args.model:
         for model in args.model:
             preloads.append((args.engine, model))
     elif args.model and not args.engine:
-        print(red("--model requires --engine lm|vlm|embed|tts|stt|rerank|image (or pass --lm / --vlm / --embed / --tts / --stt / --rerank / --image)"), file=sys.stderr)
+        print(
+            red("--model requires --engine lm|vlm|embed|tts|stt|audio|rerank|image"
+                " (or pass --lm / --vlm / --embed / --tts / --stt / --rerank / --image)"),
+            file=sys.stderr,
+        )
         return 2
 
     pool = ModelPool()
@@ -402,7 +433,7 @@ def cmd_serve(args: argparse.Namespace, rest: list[str]) -> int:
         print(bold(f"load {engine_id} {model}"))
         try:
             pool.load(engine_id, model, rest)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # pylint: disable=broad-exception-caught  # load errors reach the user, never a traceback
             from mlx_edge.pool import annotate_load_error
 
             print(red(annotate_load_error(str(exc))), file=sys.stderr)
@@ -479,6 +510,7 @@ def _post_gateway(url: str, path: str, payload: dict[str, Any]) -> tuple[int, di
 
 
 def cmd_load(args: argparse.Namespace, rest: list[str]) -> int:
+    """POST one model to the running gateway's /v1/load."""
     url = _gateway_url(args)
     status, body = _post_gateway(
         url,
@@ -497,6 +529,7 @@ def cmd_load(args: argparse.Namespace, rest: list[str]) -> int:
 
 
 def cmd_unload(args: argparse.Namespace) -> int:
+    """POST /v1/unload for one model; the rest of the pool stays up."""
     url = _gateway_url(args)
     status, body = _post_gateway(url, "/v1/unload", {"model": args.model})
     if status >= 400:
@@ -510,6 +543,7 @@ def cmd_unload(args: argparse.Namespace) -> int:
 
 
 def cmd_models(args: argparse.Namespace) -> int:
+    """List models loaded on the running gateway (plain or --json)."""
     url = _gateway_url(args)
     req = urllib.request.Request(url + "/v1/models", headers={"User-Agent": USER_AGENT})
     try:
@@ -556,6 +590,7 @@ def _server_import_check(engine: Engine) -> tuple[bool, str]:
             capture_output=True,
             text=True,
             timeout=90,
+            check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)[:120]
@@ -566,6 +601,7 @@ def _server_import_check(engine: Engine) -> tuple[bool, str]:
 
 
 def cmd_doctor(_args: argparse.Namespace) -> int:
+    """Check Apple Silicon, git/pip, Metal, engine installs, and server imports."""
     checks: list[tuple[str, bool, str]] = []
     sysname = platform.system()
     machine = platform.machine()
@@ -590,7 +626,7 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
         else:
             metal_ok = sysname == "Darwin"
             metal_msg = "mlx imported (metal probe unavailable)"
-    except Exception as exc:  # noqa: BLE001 — doctor must never crash
+    except Exception as exc:  # pylint: disable=broad-exception-caught  # doctor must never crash
         metal_msg = str(exc)
     checks.append(("Metal", metal_ok, metal_msg))
 
@@ -620,6 +656,7 @@ def cmd_engines(_args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the mlx-edge argparse tree (commands and flags)."""
     parser = argparse.ArgumentParser(
         prog="mlx-edge",
         description="Hot-load mlx-lm / mlx-vlm / embeddings onto one OpenAI /v1 gateway.",
@@ -674,15 +711,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_rollback.set_defaults(func=cmd_rollback)
 
     p_serve = sub.add_parser("serve", help="OpenAI /v1 gateway; hot-load models beside each other")
-    p_serve.add_argument("--engine", choices=("lm", "vlm", "embed", "tts", "stt", "rerank", "image"), help="used with --model (repeatable)")
+    p_serve.add_argument("--engine", choices=PRELOAD_KINDS, help="used with --model (repeatable)")
     p_serve.add_argument("--model", action="append", default=[], help="preload with --engine (repeatable)")
-    p_serve.add_argument("--lm", action="append", default=[], metavar="MODEL", help="preload an mlx-lm model (repeatable)")
-    p_serve.add_argument("--vlm", action="append", default=[], metavar="MODEL", help="preload an mlx-vlm model (repeatable)")
-    p_serve.add_argument("--embed", action="append", default=[], metavar="MODEL", help="preload an embedding model (repeatable)")
-    p_serve.add_argument("--tts", action="append", default=[], metavar="MODEL", help="preload a TTS model (repeatable)")
-    p_serve.add_argument("--stt", action="append", default=[], metavar="MODEL", help="preload an STT model (repeatable)")
-    p_serve.add_argument("--rerank", action="append", default=[], metavar="MODEL", help="preload a reranker (repeatable)")
-    p_serve.add_argument("--image", action="append", default=[], metavar="MODEL", help="preload an image-generation model (repeatable)")
+    _add_preload_args(p_serve)
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8080)
     p_serve.add_argument("--gui", action="store_true", help="serve the Edge GUI on the same host/port")
@@ -690,7 +721,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.set_defaults(func=None, _serve=True)
 
     p_load = sub.add_parser("load", help="hot-load a model onto a running gateway")
-    p_load.add_argument("--engine", required=True, choices=("lm", "vlm", "embed", "tts", "stt", "rerank", "image"))
+    p_load.add_argument("--engine", required=True, choices=PRELOAD_KINDS)
     p_load.add_argument("--model", required=True)
     p_load.add_argument("--host")
     p_load.add_argument("--port", type=int)
@@ -721,6 +752,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def gui_main(argv: list[str] | None = None) -> int:
+    """edge-gui entry point: serve the gateway plus the bundled Edge GUI."""
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
         prog="edge-gui",
@@ -728,13 +760,7 @@ def gui_main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind address. Use 0.0.0.0 for remote clients.")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--lm", action="append", default=[], metavar="MODEL", help="preload an mlx-lm model")
-    parser.add_argument("--vlm", action="append", default=[], metavar="MODEL", help="preload an mlx-vlm model")
-    parser.add_argument("--embed", action="append", default=[], metavar="MODEL", help="preload an embedding model")
-    parser.add_argument("--tts", action="append", default=[], metavar="MODEL", help="preload a TTS model")
-    parser.add_argument("--stt", action="append", default=[], metavar="MODEL", help="preload an STT model")
-    parser.add_argument("--rerank", action="append", default=[], metavar="MODEL", help="preload a reranker")
-    parser.add_argument("--image", action="append", default=[], metavar="MODEL", help="preload an image-generation model")
+    _add_preload_args(parser)
     parser.add_argument("--no-browser", action="store_true")
     args, rest = parser.parse_known_args(argv)
     args.engine = None
@@ -744,6 +770,7 @@ def gui_main(argv: list[str] | None = None) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """mlx-edge entry point; serve/load parse leniently for engine args passthrough."""
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     if argv and argv[0] == "serve":

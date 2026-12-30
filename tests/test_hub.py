@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.hub."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import json
 import os
 import signal
@@ -78,7 +84,9 @@ class HubTests(unittest.TestCase):
             parse_repo("https://huggingface.co/mlx-community/Qwen3-8B-4bit"),
             "mlx-community/Qwen3-8B-4bit",
         )
-        self.assertEqual(parse_repo("mlx-community/SmolLM2-135M-Instruct-4bit"), "mlx-community/SmolLM2-135M-Instruct-4bit")
+        self.assertEqual(
+            parse_repo("mlx-community/SmolLM2-135M-Instruct-4bit"), "mlx-community/SmolLM2-135M-Instruct-4bit"
+        )
         self.assertEqual(search_stem("mlx-community/Qwen3-8B-4bit"), "Qwen3-8B")
         with self.assertRaises(ValueError):
             parse_repo("")
@@ -183,7 +191,9 @@ class HubTests(unittest.TestCase):
             hub = root / "models--mlx-community--SmolLM2-135M-Instruct-4bit"
             snap = hub / "snapshots" / "abc"
             snap.mkdir(parents=True)
-            (snap / "config.json").write_text(json.dumps({"model_type": "llama", "quantization": {"bits": 4}}), encoding="utf-8")
+            (snap / "config.json").write_text(
+                json.dumps({"model_type": "llama", "quantization": {"bits": 4}}), encoding="utf-8"
+            )
             (snap / "model.safetensors").write_bytes(b"w" * 64)
             (hub / "incomplete").mkdir()
             (hub / "incomplete" / "tmp").write_bytes(b"x")
@@ -281,7 +291,10 @@ class HubTests(unittest.TestCase):
                     start_download("mlx-community/Qwen3-8B-4bit")
                     again = start_download("mlx-community/SmolLM2-135M-Instruct-4bit")
         jobs = [j for j in download_progress()["jobs"] if j["phase"] in {"downloading", "paused"}]
-        self.assertEqual({j["repo"] for j in jobs}, {"mlx-community/SmolLM2-135M-Instruct-4bit", "mlx-community/Qwen3-8B-4bit"})
+        self.assertEqual(
+            {j["repo"] for j in jobs},
+            {"mlx-community/SmolLM2-135M-Instruct-4bit", "mlx-community/Qwen3-8B-4bit"},
+        )
         self.assertEqual(again["repo"], "mlx-community/SmolLM2-135M-Instruct-4bit")
         self.assertEqual(len(QUEUE.jobs), 2)
 

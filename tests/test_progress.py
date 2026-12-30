@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.progress."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import unittest
 
 from mlx_edge.progress import ProgressTracker, parse_load_text, parse_progress_text, parse_sse_event
@@ -15,7 +21,9 @@ class ProgressTests(unittest.TestCase):
     def test_parse_vlm_prefill(self):
         event = parse_progress_text("Prefill progress: request=abc tokens=1024/4096 (25.0%)")
         self.assertEqual(event, {"kind": "prefill", "processed": 1024, "total": 4096})
-        start = parse_progress_text("Prefill started: request=abc backend=mlx prompt_tokens=4096 images=0 audio=0 videos=0")
+        start = parse_progress_text(
+            "Prefill started: request=abc backend=mlx prompt_tokens=4096 images=0 audio=0 videos=0"
+        )
         self.assertEqual(start, {"kind": "prefill_start", "total": 4096})
 
     def test_parse_sse_token_and_done(self):
@@ -73,7 +81,9 @@ class ProgressTests(unittest.TestCase):
         tracker = ProgressTracker(linger=0)
         tracker.begin("m", "lm", stream=True)
         leftover = tracker.ingest_sse("m", b": keepalive 10")
-        leftover = tracker.ingest_sse("m", leftover + b"/20\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n")
+        leftover = tracker.ingest_sse(
+            "m", leftover + b"/20\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\n"
+        )
         leftover = tracker.ingest_sse("m", leftover + b"data: [DONE]\n\n")
         self.assertEqual(leftover, b"")
         snap = tracker.snapshot()

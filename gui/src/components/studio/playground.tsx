@@ -46,7 +46,13 @@ export function Playground() {
   if (model?.engine === "embed") {
     return <EmbedPlayground live={live} loadedCount={served.length} />;
   }
-  if (model?.engine === "tts" || model?.engine === "stt" || model?.engine === "rerank" || model?.engine === "image") {
+  if (
+    model?.engine === "tts" ||
+    model?.engine === "stt" ||
+    model?.engine === "audio" ||
+    model?.engine === "rerank" ||
+    model?.engine === "image"
+  ) {
     return <AudioHint engine={model.engine} live={live} />;
   }
 

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from mlx_edge import __version__
+from mlx_edge.jsonio import read_json_object
 
 USER_AGENT = f"mlx-edge/{__version__}"
 
@@ -64,6 +65,7 @@ You may call one or more functions. Emit:
 
 # Official MiniMax-M2 / M2.7 generation prompt (LM Studio / MiniMaxAI jinja).
 # Special tokens `]~b]` / `[e~[` are literal pieces of the tokenizer vocab.
+# pylint: disable=line-too-long  # jinja literal: reflowing would change template output
 MINIMAX_THINK_TEMPLATE = r"""{%- set model_identity = "You are a helpful assistant. Your name is MiniMax-M2.7 and is built by MiniMax." -%}
 {%- set system_message = none -%}
 {%- set conversation_messages = messages -%}
@@ -128,7 +130,15 @@ MINIMAX_THINK_TEMPLATE = r"""{%- set model_identity = "You are a helpful assista
 """
 
 HF_NAME_HINTS = (
-    ("minimax", ("MiniMaxAI/MiniMax-M2.7", "MiniMaxAI/MiniMax-M2", "MiniMaxAI/MiniMax-M3", "mlx-community/MiniMax-M2.7-4bit")),
+    (
+        "minimax",
+        (
+            "MiniMaxAI/MiniMax-M2.7",
+            "MiniMaxAI/MiniMax-M2",
+            "MiniMaxAI/MiniMax-M3",
+            "mlx-community/MiniMax-M2.7-4bit",
+        ),
+    ),
     ("gpt-oss", ("openai/gpt-oss-20b",)),
     ("gpt_oss", ("openai/gpt-oss-20b",)),
 )
@@ -161,6 +171,7 @@ def has_local_template(model_path: str) -> bool:
 
 
 def read_local_template(model_path: str) -> str | None:
+    """Chat template shipped with the checkpoint (jinja file or tokenizer_config)."""
     path = Path(os.path.expanduser(model_path))
     jinja = path / "chat_template.jinja"
     if jinja.is_file():
@@ -187,6 +198,7 @@ def inspect_template(model_path: str, repo: str | None = None) -> dict[str, Any]
 
 
 def fetch_template(model_path: str, repo: str | None = None) -> dict[str, Any]:
+    """Best chat template for a model: local checkpoint first, else bundled preset."""
     info = inspect_template(model_path, repo)
     local = info.get("chat_template")
     preset = info.get("preset")
@@ -308,11 +320,7 @@ def _coerce_template(value: Any) -> str | None:
 
 
 def _read_json(path: Path) -> dict[str, Any]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return read_json_object(path)
 
 
 def _http_text(url: str, timeout: float = 8.0) -> str | None:

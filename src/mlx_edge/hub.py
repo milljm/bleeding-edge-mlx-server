@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from mlx_edge import __version__
-from mlx_edge.scan import MLX_QUANT_BITS, _quant_bit_count
+from mlx_edge.quants import MLX_QUANT_BITS, quant_bit_count
 
 USER_AGENT = f"mlx-edge/{__version__}"
 HF_API = "https://huggingface.co/api/models"
@@ -44,6 +44,7 @@ def require_token() -> None:
 
 
 def parse_repo(raw: str) -> str:
+    """Normalize a pasted HF URL / org/name into a validated 'org/name' string."""
     text = (raw or "").strip()
     if not text:
         raise ValueError("paste a Hugging Face URL or org/name")
@@ -76,7 +77,10 @@ def hf_headers() -> dict[str, str]:
     return headers
 
 
-def hf_search(search: str, *, author: str | None = None, filt: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
+def hf_search(
+    search: str, *, author: str | None = None, filt: str | None = None, limit: int = 20
+) -> list[dict[str, Any]]:
+    """Query the HF models API; [] on any network or decode failure."""
     query: dict[str, str] = {"search": search, "limit": str(limit), "full": "full"}
     if author:
         query["author"] = author
@@ -104,7 +108,7 @@ def looks_mlx(row: dict[str, Any]) -> bool:
 
 
 def _quant_rank(repo_id: str) -> tuple[int, str]:
-    bits = _quant_bit_count({}, Path(repo_id), repo_id)
+    bits = quant_bit_count({}, Path(repo_id), repo_id)
     order = {4: 0, 8: 1, 6: 2, 5: 3, 3: 4, 2: 5}
     if bits in order:
         return (order[bits], repo_id.lower())
@@ -117,6 +121,7 @@ def _quant_rank(repo_id: str) -> tuple[int, str]:
 
 
 def search_quants(raw: str) -> dict[str, Any]:
+    """Rank MLX quants of one repo across mlx-community and general search."""
     require_token()
     repo = parse_repo(raw)
     stem = search_stem(repo)
@@ -129,7 +134,7 @@ def search_quants(raw: str) -> dict[str, Any]:
         rid = str(row.get("id") or "").strip()
         if not rid or rid in seen or not looks_mlx(row):
             continue
-        bits = _quant_bit_count({}, Path(rid), rid)
+        bits = quant_bit_count({}, Path(rid), rid)
         if bits is not None and bits not in MLX_QUANT_BITS:
             continue
         seen[rid] = {
@@ -140,7 +145,7 @@ def search_quants(raw: str) -> dict[str, Any]:
     results = sorted(seen.values(), key=lambda r: _quant_rank(str(r["id"])))
     if repo not in seen and "/" in repo:
         if looks_mlx({"id": repo, "tags": [], "library_name": ""}):
-            bits = _quant_bit_count({}, Path(repo), repo)
+            bits = quant_bit_count({}, Path(repo), repo)
             if bits is None or bits in MLX_QUANT_BITS:
                 results.insert(0, {"id": repo, "quant": _pretty_quant(repo), "downloads": 0})
     return {
@@ -153,7 +158,7 @@ def search_quants(raw: str) -> dict[str, Any]:
 
 
 def _pretty_quant(repo_id: str) -> str:
-    bits = _quant_bit_count({}, Path(repo_id), repo_id)
+    bits = quant_bit_count({}, Path(repo_id), repo_id)
     if bits is not None:
         return f"{bits}-bit"
     blob = repo_id.lower()
@@ -200,6 +205,7 @@ def resolve_hub_delete_target(raw: str) -> Path:
 
 
 def delete_hub_repo(raw: str, pool: Any | None = None) -> dict[str, Any]:
+    """Delete one HF cache model folder, unloading it from the pool first."""
     import shutil
 
     folder = resolve_hub_delete_target(raw)
@@ -344,10 +350,10 @@ def _kill_proc(proc: Any) -> None:
     try:
         proc.terminate()
         proc.wait(timeout=2)
-    except Exception:
+    except Exception:  # pylint: disable=broad-exception-caught  # best-effort teardown, kill below
         try:
             proc.kill()
-        except Exception:
+        except Exception:  # pylint: disable=broad-exception-caught  # nothing left to do
             pass
 
 
@@ -373,7 +379,9 @@ def _spawn_download(repo: str) -> subprocess.Popen[bytes]:
     )
 
 
-class HubJob:
+class HubJob:  # pylint: disable=too-many-instance-attributes
+    """State of one download: phase, bytes, child proc, cancel event, log sink."""
+
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.repo = ""
@@ -411,6 +419,7 @@ class HubJob:
             }
 
     def is_active(self, path: Path) -> bool:
+        """Whether this job is currently downloading the given hub folder."""
         with self.lock:
             if self.phase not in {"downloading", "paused"}:
                 return False
@@ -443,6 +452,7 @@ class HubJob:
             logs.append(repo.split("/")[-1], "hub", f"{human_bytes(n)} (size unknown)")
 
     def launch(self, repo: str, logs: Any | None = None) -> dict[str, Any]:
+        """(Re)start the download thread; returns the initial snapshot."""
         with self.lock:
             self.repo = repo
             self.phase = "downloading"
@@ -489,7 +499,8 @@ class HubJob:
         _kill_proc(proc)
         return self.snapshot()
 
-    def _run(self) -> None:
+    def _run(self) -> None:  # pylint: disable=too-many-branches
+        """Drive the download child: cancel checks, size polling, error capture."""
         repo = self.repo
         folder = hub_folder(repo)
         try:
@@ -543,7 +554,7 @@ class HubJob:
                 self.finished_at = time.time()
             if self.logs is not None:
                 self.logs.append(repo.split("/")[-1], "hub", f"Cancelled {repo}")
-        except Exception as extra:  # noqa: BLE001
+        except Exception as extra:  # pylint: disable=broad-exception-caught  # any download failure lands in the job
             with self.lock:
                 self.phase = "error"
                 self.error = str(extra)
@@ -556,6 +567,8 @@ class HubJob:
 
 
 class HubQueue:
+    """Thread-safe registry of running downloads (exposed as module QUEUE)."""
+
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.jobs: dict[str, HubJob] = {}
@@ -566,6 +579,7 @@ class HubQueue:
         return any(job.is_active(path) for job in jobs)
 
     def snapshots(self) -> list[dict[str, Any]]:
+        """Live + recently-finished job snapshots, pruning stale finished ones."""
         now = time.time()
         with self.lock:
             keep: dict[str, HubJob] = {}
@@ -596,9 +610,10 @@ class HubQueue:
             raise ValueError("repo is required when several downloads are running")
 
     def start(self, repo: str, logs: Any | None = None) -> dict[str, Any]:
+        """Validate token + quant bits, dedupe, and launch the download."""
         require_token()
         repo = parse_repo(repo)
-        bits = _quant_bit_count({}, Path(repo), repo)
+        bits = quant_bit_count({}, Path(repo), repo)
         if bits is not None and bits not in MLX_QUANT_BITS:
             raise ValueError(f"{repo} is {bits}-bit — mlx only loads 2/3/4/5/6/8")
         with self.lock:
@@ -666,4 +681,3 @@ def download_repo(raw: str, logs: Any | None = None, timeout: float = 3600.0) ->
     if snap.get("phase") == "done":
         return {"ok": True, "repo": snap["repo"], "path": snap["path"], "token": token_set()}
     raise RuntimeError(snap.get("error") or f"download {snap.get('phase')}")
-

@@ -60,6 +60,13 @@ export function EndpointPanel() {
           label="curl transcriptions"
           code={`curl ${base}/audio/transcriptions \\\n  -F model=${id} \\\n  -F file=@audio.wav`}
         />
+      ) : model.engine === "audio" ? (
+        <CopyBlock
+          label="curl chat with audio (stream)"
+          code={`curl -N ${base}/chat/completions \\
+  -H 'content-type: application/json' \\
+  -d '{"model":"${id}","messages":[{"role":"user","content":[{"type":"text","text":"Describe this audio."},{"type":"input_audio","input_audio":{"data":"<base64 wav>","format":"wav"}}]}],"stream":true}'`}
+        />
       ) : rerank ? (
         <CopyBlock
           label="curl rerank"

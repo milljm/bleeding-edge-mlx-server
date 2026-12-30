@@ -11,12 +11,22 @@ The engines themselves live upstream:
 
 ```bash
 conda activate edge
-uv pip install -e .
+uv pip install -e .[dev]
 python -m unittest discover -s tests -v
+python -m pylint src/mlx_edge tests
 ```
 
 Keep `mlx_edge` free of runtime dependencies. If a check needs `mlx`, it must
 degrade when the import fails (`doctor`, `serve`).
+
+## Lint
+
+Pylint is the quality gate (config in `pyproject.toml`, `fail-under = 9.5`;
+CI fails below it). Run it on both targets — `src/mlx_edge tests` — before
+every push. The allowances in that config are deliberate (lazy imports,
+HTTP-verb names, terse helpers); see `AGENTS.md` for the full contract and
+the list of known complexity-debt symbols. Any new inline disable needs a
+one-line rationale on the same line.
 
 ## GUI
 
@@ -25,7 +35,7 @@ degrade when the import fails (`doctor`, `serve`).
 
 ```bash
 npm install
-npm run build:gui
+npm run build
 ```
 
 Commit both the source and the rebuilt `web/` files.

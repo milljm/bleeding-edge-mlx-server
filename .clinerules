@@ -1,0 +1,22 @@
+# Quality contract for this repo — binding for every Cline session.
+
+Read `AGENTS.md` first; it is the full, canonical version of these rules.
+
+## The gate
+
+Before declaring any Python work done:
+
+```bash
+python -m pylint src/mlx_edge tests      # >= 9.5 (fail-under in pyproject.toml)
+python -m unittest discover -s tests     # green
+```
+
+## Hard rules
+
+1. Never weaken the pylint gate (no new global disables, no raised limits, no skip-file).
+2. New inline `# pylint: disable=X` only on the offending line, with a one-line rationale.
+3. Lazy imports inside functions are the house style (startup speed + graceful engine-dep degradation).
+4. `do_GET`/`do_POST`/`format` are stdlib-contract names — allowlisted, not violations.
+5. Docstrings: modules/classes always; public functions at >= 10 statements; tests exempt.
+6. Line length 120. `mlx_edge` stays stdlib-only at runtime.
+7. The complexity-debt symbols listed in AGENTS.md must not grow; refactor before extending.

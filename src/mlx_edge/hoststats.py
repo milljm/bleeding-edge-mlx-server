@@ -18,15 +18,16 @@ _VM_ROW = re.compile(r"^Pages ([A-Za-z ]+):\s+(\d+)\.?$")
 _DEVICE_UTIL = re.compile(r'"Device Utilization %"\s*=\s*(\d+)')
 _RENDER_UTIL = re.compile(r'"Renderer Utilization %"\s*=\s*(\d+)')
 
-_cache: dict[str, Any] | None = None
-_cache_at = 0.0
+_CACHE: dict[str, Any] | None = None
+_CACHE_AT = 0.0
 
 
 def snapshot() -> dict[str, Any]:
-    global _cache, _cache_at
+    """Memory + GPU stats with a short TTL cache so GUI polling stays cheap."""
+    global _CACHE, _CACHE_AT  # pylint: disable=global-statement  # module-level memo cache
     now = time.time()
-    if _cache is not None and now - _cache_at < CACHE_TTL:
-        return _cache
+    if _CACHE is not None and now - _CACHE_AT < CACHE_TTL:
+        return _CACHE
     mem = memory_stats()
     gpu = gpu_stats()
     snap = {
@@ -35,8 +36,8 @@ def snapshot() -> dict[str, Any]:
         "memory": mem,
         "gpu": gpu,
     }
-    _cache = snap
-    _cache_at = now
+    _CACHE = snap
+    _CACHE_AT = now
     return snap
 
 
@@ -53,6 +54,7 @@ def gpu_stats() -> dict[str, Any] | None:
 
 
 def parse_vm_stat(text: str, total_bytes: int) -> dict[str, Any]:
+    """Parse macOS `vm_stat` output into the standard memory payload."""
     page = 16384
     hit = _PAGE.search(text)
     if hit:
@@ -77,6 +79,7 @@ def parse_vm_stat(text: str, total_bytes: int) -> dict[str, Any]:
 
 
 def parse_meminfo(text: str) -> dict[str, Any]:
+    """Parse Linux /proc/meminfo into the standard memory payload."""
     values: dict[str, int] = {}
     for line in text.splitlines():
         if ":" not in line:

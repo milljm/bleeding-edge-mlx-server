@@ -8,6 +8,7 @@ from __future__ import annotations
 
 
 def parse_replace_rules(text: str | None) -> list[tuple[str, str]]:
+    """Parse '{target : replace}' rules; malformed entries are skipped."""
     if not text or not str(text).strip():
         return []
     blob = str(text)

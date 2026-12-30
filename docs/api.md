@@ -59,6 +59,19 @@ basename (any case), `org/name`, or the path.
 - `POST /v1/audio/transcriptions` — OpenAI STT. Routed to a loaded `stt` engine
   (`mlx_vlm.server --stt-model`). Multipart `file` + `model` (JSON is also
   accepted). Alias: `/v1/audio/translations`.
+- `POST /v1/chat/completions` with `input_audio` parts — audio understanding.
+  Routed to a loaded `audio` engine (the edge-owned `mlx_edge.audio_server`
+  child, which wraps mlx-audio's audio-LM support — e.g. Qwen2-Audio, the only
+  MLX implementation of that architecture). Messages mix `text` and
+  `input_audio` (`{"type":"input_audio","input_audio":{"data":"<base64>",
+  "format":"wav"}}`) parts: text parts in order become the free-text prompt,
+  every audio part is decoded, resampled, and spliced into the prompt by
+  mlx-audio (multiple audio parts are supported). `temperature`, `top_p` and
+  `max_tokens` pass through to mlx-audio's sampler; `stream: true` emits
+  standard OpenAI SSE chunks (usage on the final chunk under
+  `stream_options.include_usage`). Clients chunk long audio themselves and
+  send one request per segment. The dedicated `/v1/audio/*` endpoints reject
+  `audio` checkpoints — those are chat models, not speech engines.
 - `POST /v1/rerank` — Cohere/OpenAI-style rerank. Routed to a loaded `rerank`
   engine (`mlx_vlm.server --reranker-model`). JSON `{model, query, documents,
   top_n?}`. Body `model` is pinned to the spawn path.
