@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.gateway."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import base64
 import json
 import threading
@@ -162,7 +168,9 @@ class GatewayTests(unittest.TestCase):
         self.assertIn("engine must be", (body.get("error") or {}).get("message", ""))
 
     def test_engine_features_endpoint(self):
-        features = lambda engine_id: frozenset({"apc"}) if engine_id == "vlm" else frozenset()  # noqa: E731
+        def features(engine_id: str) -> frozenset:
+            return frozenset({"apc"}) if engine_id == "vlm" else frozenset()
+
         with mock.patch("mlx_edge.engines.engine_features", side_effect=features):
             status, body = self._json("GET", "/v1/engine-features")
         self.assertEqual(status, 200)
@@ -250,7 +258,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -363,7 +371,7 @@ class GatewayTests(unittest.TestCase):
         from unittest import mock
 
         with mock.patch("mlx_edge.hub.token_set", return_value=False):
-            status, body = self._json("POST", "/v1/hub/search", {"query": "Qwen/Qwen3-8B"})
+            status, _ = self._json("POST", "/v1/hub/search", {"query": "Qwen/Qwen3-8B"})
         self.assertEqual(status, 403)
 
     def test_playground_ram_roundtrip(self):
@@ -403,7 +411,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -453,7 +461,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -549,7 +557,7 @@ class GatewayTests(unittest.TestCase):
         started = threading.Event()
 
         class SlowStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -631,7 +639,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class MiniMaxStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -689,7 +697,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class ReasonDump(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -756,7 +764,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class ReasonDump(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -823,7 +831,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class MiniMaxStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -890,7 +898,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class ThinkStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -947,7 +955,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class ConfigIStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1012,7 +1020,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1051,7 +1059,7 @@ class GatewayTests(unittest.TestCase):
         seen = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1071,11 +1079,15 @@ class GatewayTests(unittest.TestCase):
         thread = threading.Thread(target=httpd.serve_forever, daemon=True)
         thread.start()
         try:
-            item = LoadedModel(id="demo", engine="lm", model="/m/demo", port=engine_port, started_at=0.0, public_id="demo")
+            item = LoadedModel(
+                id="demo", engine="lm", model="/m/demo", port=engine_port, started_at=0.0, public_id="demo"
+            )
             self.pool._models[item.id] = item
             req = urllib.request.Request(
                 self.base + "/v1/chat/completions",
-                data=json.dumps({"model": "demo", "messages": [{"role": "user", "content": "hi"}], "stream": True}).encode(),
+                data=json.dumps(
+                    {"model": "demo", "messages": [{"role": "user", "content": "hi"}], "stream": True}
+                ).encode(),
                 method="POST",
                 headers={"Content-Type": "application/json"},
             )
@@ -1099,7 +1111,7 @@ class GatewayTests(unittest.TestCase):
         )
 
         class ToolStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1168,7 +1180,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1232,7 +1244,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1292,7 +1304,7 @@ class GatewayTests(unittest.TestCase):
         recorded: dict = {}
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1365,7 +1377,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(idle["progress"], 0.0)
 
         class RecHandler(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1448,7 +1460,7 @@ class GatewayTests(unittest.TestCase):
             status, one = self._json("GET", "/v1/models/qwen3-8b-4bit")
             self.assertEqual(status, 200)
             self.assertEqual(one["max_context_length"], 40960)
-            status, missing = self._json("GET", "/v1/models/not-loaded")
+            status, _ = self._json("GET", "/v1/models/not-loaded")
             self.assertEqual(status, 404)
             status, native = self._json("GET", "/api/v0/models")
             self.assertEqual(status, 200)
@@ -1466,7 +1478,7 @@ class GatewayTests(unittest.TestCase):
         started = threading.Event()
 
         class SlowStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1524,7 +1536,7 @@ class GatewayTests(unittest.TestCase):
                 try:
                     with urllib.request.urlopen(req, timeout=8) as resp:
                         result["body"] = resp.read()
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:  # pylint: disable=broad-exception-caught  # record any failure
                     result["error"] = exc
 
             worker = threading.Thread(target=consume, daemon=True)
@@ -1553,7 +1565,7 @@ class GatewayTests(unittest.TestCase):
         started = threading.Event()
 
         class SlowStream(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1627,7 +1639,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class SlowStart(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1687,7 +1699,7 @@ class GatewayTests(unittest.TestCase):
         from mlx_edge.pool import LoadedModel
 
         class Stall(BaseHTTPRequestHandler):
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802
@@ -1829,7 +1841,7 @@ class GatewayTests(unittest.TestCase):
         class EchoBody(BaseHTTPRequestHandler):
             seen: dict = {}
 
-            def log_message(self, fmt: str, *args: object) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 return
 
             def do_POST(self) -> None:  # noqa: N802

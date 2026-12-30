@@ -1,9 +1,15 @@
+"""Tests for mlx_edge.engines."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import json
 import subprocess
 import unittest
 from unittest import mock
 
-import mlx_edge.engines as engines
+from mlx_edge import engines
 from mlx_edge.engines import (
     ENGINES,
     PYTHON_ENGINES,
@@ -50,6 +56,7 @@ class EngineFeatureTests(unittest.TestCase):
             probe = subprocess.run(
                 [engines.sys.executable, "-c", "import mlx_vlm"],
                 capture_output=True,
+                check=False,
                 timeout=30,
             )
         except (OSError, subprocess.SubprocessError):

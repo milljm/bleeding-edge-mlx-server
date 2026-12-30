@@ -70,6 +70,7 @@ PYTHON_ENGINES = ("lm", "vlm", "audio")
 
 
 def get_engine(name: str) -> Engine:
+    """Resolve an engine id or alias (mlx-lm, tts, stt…) to its Engine entry."""
     key = name.lower()
     aliases = {
         "mlx-lm": "lm",
@@ -139,6 +140,7 @@ def engine_features(engine_id: str) -> frozenset[str]:
                 capture_output=True,
                 text=True,
                 timeout=FEATURE_PROBE_TIMEOUT,
+                check=False,
             )
             if proc.returncode == 0:
                 names = set(json.loads(proc.stdout.strip() or "[]"))

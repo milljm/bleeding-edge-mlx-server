@@ -16,6 +16,9 @@ import threading
 import time
 from typing import Any
 
+from mlx_edge.seqsync import SequencedCondition
+from mlx_edge.modelnames import names_match as _ids_match
+
 SCHEMA_VERSION = 1
 OBJECT = "edge.progress"
 
@@ -223,24 +226,12 @@ def parse_sse_event(event: str) -> dict[str, Any] | None:
     return None
 
 
-def _ids_match(left: str, right: str) -> bool:
-    a = left.strip().replace("\\", "/").rstrip("/").lower()
-    b = right.strip().replace("\\", "/").rstrip("/").lower()
-    if not a or not b:
-        return False
-    if a == b:
-        return True
-    if a.endswith("/" + b) or b.endswith("/" + a):
-        return True
-    return a.split("/")[-1] == b.split("/")[-1]
+class ProgressTracker(SequencedCondition):
+    """Per-model prefill/decode progress state machine (thread-safe, sequenced)."""
 
-
-class ProgressTracker:
     def __init__(self, linger: float = 1.5) -> None:
-        self._lock = threading.RLock()
-        self._cv = threading.Condition(self._lock)
+        super().__init__()
         self._models: dict[str, dict[str, Any]] = {}
-        self._seq = 0
         self._generated_at = now()
         self._linger = linger
         self._timers: dict[str, threading.Timer] = {}
@@ -263,6 +254,7 @@ class ProgressTracker:
                 self._bump()
 
     def begin(self, model_id: str, engine: str, stream: bool | None = None) -> None:
+        """Mark one request in flight: prefill starts now."""
         at = now()
         with self._cv:
             self._cancel_timer(model_id)
@@ -299,6 +291,7 @@ class ProgressTracker:
             self._bump()
 
     def ingest_log(self, model_id: str, engine: str, line: str) -> None:
+        """Route one engine log line into the tracker (loading vs running)."""
         loading = False
         with self._lock:
             row = self._models.get(model_id)
@@ -328,7 +321,8 @@ class ProgressTracker:
             row = self._models.get(model_id)
             return str(row.get("engine") or "lm") if row else "lm"
 
-    def apply(self, model_id: str, engine: str, event: dict[str, Any]) -> None:
+    def apply(self, model_id: str, engine: str, event: dict[str, Any]) -> None:  # pylint: disable=too-many-branches,too-many-statements
+        """Apply one parsed progress event to a model row (the state machine)."""
         kind = event.get("kind")
         if not kind:
             return
@@ -436,6 +430,7 @@ class ProgressTracker:
             self._bump()
 
     def complete(self, model_id: str) -> None:
+        """One request finished; drop to done/idle when none remain in flight."""
         with self._cv:
             row = self._models.get(model_id)
             if not row:
@@ -448,6 +443,7 @@ class ProgressTracker:
             self._bump()
 
     def fail(self, model_id: str, message: str) -> None:
+        """Mark the model row errored and schedule the idle transition."""
         with self._cv:
             row = self._models.get(model_id)
             if not row:
@@ -473,6 +469,7 @@ class ProgressTracker:
             self._bump()
 
     def snapshot(self, needle: str | None = None) -> dict[str, Any]:
+        """Public snapshot: {object, version, generated_at, active, progress, models}."""
         with self._lock:
             rows = list(self._models.values())
             generated_at = self._generated_at
@@ -495,17 +492,6 @@ class ProgressTracker:
             "progress": round(float(overall), 4),
             "models": publics,
         }
-
-    def wait(self, seq: int, timeout: float) -> int:
-        with self._cv:
-            if self._seq != seq:
-                return self._seq
-            self._cv.wait(timeout)
-            return self._seq
-
-    def seq(self) -> int:
-        with self._lock:
-            return self._seq
 
     def _public(self, row: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -559,6 +545,5 @@ class ProgressTracker:
             timer.cancel()
 
     def _bump(self) -> None:
-        self._seq += 1
         self._generated_at = now()
-        self._cv.notify_all()
+        super()._bump()

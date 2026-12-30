@@ -177,7 +177,10 @@ def _completion_payload(
     }
 
 
-def _sse_chunk(model: str, request_id: str, *, content: str | None, finish: str | None, usage: dict[str, int] | None) -> bytes:
+def _sse_chunk(
+    model: str, request_id: str, *, content: str | None, finish: str | None, usage: dict[str, int] | None
+) -> bytes:
+    """One OpenAI SSE chunk with an optional delta/finish/usage."""
     delta: dict[str, Any] = {}
     if content is not None:
         delta["content"] = content
@@ -222,11 +225,14 @@ def _unlink_all(names: list[str]) -> None:
 
 
 def build_handler(state: AudioState) -> type[BaseHTTPRequestHandler]:
+    """Build the audio handler class bound to one AudioState."""  # pylint: disable=too-many-statements
     class AudioHandler(BaseHTTPRequestHandler):
+        """OpenAI /v1/chat/completions for audio-LM checkpoints (input_audio parts)."""
+
         protocol_version = "HTTP/1.1"
         server_version = "mlx-edge-audio"
 
-        def log_message(self, fmt: str, *args: Any) -> None:  # quiet
+        def log_message(self, format: str, *args: Any) -> None:  # quiet
             pass
 
         def _send_json(self, payload: dict[str, Any], status: int = 200) -> None:
@@ -237,7 +243,8 @@ def build_handler(state: AudioState) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(raw)
 
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
+            """Health and model listing."""
             path = self.path.split("?", 1)[0].rstrip("/") or "/"
             if path == "/health":
                 self._send_json({"ok": True, "model": state.model_name, "engine": "mlx-audio"})
@@ -247,7 +254,8 @@ def build_handler(state: AudioState) -> type[BaseHTTPRequestHandler]:
                 return
             self._send_json(*_error("Not found", 404))
 
-        def do_POST(self) -> None:  # noqa: N802
+        def do_POST(self) -> None:
+            """Handle /v1/chat/completions with input_audio content parts."""
             path = self.path.split("?", 1)[0].rstrip("/") or "/"
             if path not in {"/v1/chat/completions", "/chat/completions"}:
                 self._send_json(*_error("Not found", 404))
@@ -305,7 +313,7 @@ def build_handler(state: AudioState) -> type[BaseHTTPRequestHandler]:
                     )
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass
-            except Exception as exc:  # noqa: BLE001 — child reports engine errors to the gateway
+            except Exception as exc:  # pylint: disable=broad-exception-caught  # child reports engine errors to the gateway
                 traceback.print_exc()
                 if stream:
                     self._send_sse_error(exc)
@@ -342,7 +350,9 @@ def build_handler(state: AudioState) -> type[BaseHTTPRequestHandler]:
                             getattr(result, "generation_tokens", 0) or 0,
                         )
             self.wfile.write(
-                _sse_chunk(state.model_name, request_id, content=None, finish="stop", usage=usage if include_usage else None)
+                _sse_chunk(
+                    state.model_name, request_id, content=None, finish="stop", usage=usage if include_usage else None
+                )
             )
             self.wfile.write(b"data: [DONE]\n\n")
             self.wfile.flush()
@@ -371,11 +381,13 @@ def _self_warmup(state: AudioState) -> None:
         import numpy as np
 
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            with wave.open(tmp, "wb") as wav:
+            with wave.open(tmp, "wb") as wav:  # wave.open returns Wave_write for "wb"; pylint infers the union
+                # pylint: disable=no-member
                 wav.setnchannels(1)
                 wav.setsampwidth(2)
                 wav.setframerate(_WARMUP_SR)
                 wav.writeframes(np.zeros(_WARMUP_SR // 4, dtype=np.int16).tobytes())
+                # pylint: enable=no-member
             silence = tmp.name
         try:
             with state.lock:
@@ -383,7 +395,7 @@ def _self_warmup(state: AudioState) -> None:
             print(f"[mlx-edge-audio] warmup complete: {state.model_name}", flush=True)
         finally:
             _unlink_all([silence])
-    except Exception as exc:  # noqa: BLE001 — warmup is best-effort
+    except Exception as exc:  # pylint: disable=broad-exception-caught  # warmup is best-effort
         print(f"[mlx-edge-audio] warmup skipped: {exc}", flush=True)
 
 
@@ -411,7 +423,7 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         pass
-    except Exception as exc:  # noqa: BLE001 — the child must exit nonzero with a clear cause
+    except Exception as exc:  # pylint: disable=broad-exception-caught  # child exits nonzero with a clear cause
         print(f"[mlx-edge-audio] fatal: {exc}", file=sys.stderr, flush=True)
         traceback.print_exc()
-        raise SystemExit(1)
+        raise SystemExit(1) from exc

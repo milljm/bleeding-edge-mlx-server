@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.channels."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import json
 import unittest
 
@@ -143,15 +149,15 @@ class ChannelTests(unittest.TestCase):
         c1, r1 = filt.push("maybe <minimax:tool_call> later")
         self.assertEqual(c1, "")
         self.assertIn("maybe", r1)
-        c2, r2 = filt.push("</think>\nHello from MiniMax.")
-        c3, r3 = filt.flush()
+        c2, _ = filt.push("</think>\nHello from MiniMax.")
+        c3, _ = filt.flush()
         self.assertEqual((c2 + c3).strip(), "Hello from MiniMax.")
 
     def test_minimax_answer_streams_without_tool_hold(self):
         filt = HarmonyFilter(assume_analysis=True, parse_tools=False)
         pieces = []
         for token in ["plan", "</think>\n", "Hel", "lo world"]:
-            c, r = filt.push(token)
+            c, _ = filt.push(token)
             pieces.append(c)
         more, _ = filt.flush()
         self.assertEqual(("".join(pieces) + more).strip(), "Hello world")
@@ -354,4 +360,3 @@ class ChannelTests(unittest.TestCase):
         )
         self.assertEqual(out.get("reasoning_content"), "plan")
         self.assertEqual(out.get("content"), "<think>nope</think>hello")
-

@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.templates."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import json
 import tempfile
 import unittest
@@ -75,7 +81,10 @@ class TemplateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "MiniMax-M2.7-8bit"
             path.mkdir()
-            stub = "{% for m in messages %}{{ ']~b]' ~ m.role }}{% endfor %}{% if add_generation_prompt %}]~b]ai{% endif %}"
+            stub = (
+                "{% for m in messages %}{{ ']~b]' ~ m.role }}{% endfor %}"
+                "{% if add_generation_prompt %}]~b]ai{% endif %}"
+            )
             (path / "tokenizer_config.json").write_text(
                 json.dumps({"chat_template": stub}),
                 encoding="utf-8",
@@ -91,7 +100,7 @@ class TemplateTests(unittest.TestCase):
 
     def test_harmony_generation_prompt_starts_in_final(self):
         self.assertIn("<|start|>assistant<|channel|>final<|message|>", HARMONY_TEMPLATE)
-        gen = HARMONY_TEMPLATE.split("add_generation_prompt")[-1]
+        gen = HARMONY_TEMPLATE.rsplit("add_generation_prompt", maxsplit=1)[-1]
         self.assertIn("final", gen)
         self.assertNotIn("analysis", gen)
         self.assertIn("{%- if tools", HARMONY_TEMPLATE)

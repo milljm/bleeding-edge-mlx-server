@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.tools."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import json
 import unittest
 
@@ -36,8 +42,8 @@ class ToolParseTests(unittest.TestCase):
             '<|message|>{"path": "src/app.py"}<|call|>'
         )
         filt = HarmonyFilter()
-        content, reasoning = filt.push(raw)
-        more_c, more_r = filt.flush()
+        content, _ = filt.push(raw)
+        more_c, _ = filt.flush()
         self.assertFalse((content + more_c).strip())
         self.assertEqual(len(filt.tool_calls), 1)
         call = filt.tool_calls[0]

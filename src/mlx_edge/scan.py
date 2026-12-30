@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from pathlib import Path
 from typing import Any
+
+from mlx_edge.jsonio import read_json_object
+from mlx_edge.quants import MLX_QUANT_BITS, quant_bit_count as _quant_bit_count
 
 MAX_DEPTH = 8
 MAX_MODELS = 500
@@ -150,6 +152,7 @@ AUDIO_LM_MODEL_TYPES = ("qwen2_audio",)
 
 
 def scan_dirs(dirs: list[str]) -> dict[str, Any]:
+    """Scan directories into {models, errors}; dedupes, capped at MAX_MODELS."""
     models: list[dict[str, Any]] = []
     errors: list[dict[str, str]] = []
     seen: set[str] = set()
@@ -181,6 +184,7 @@ def scan_dirs(dirs: list[str]) -> dict[str, Any]:
 
 
 def list_models(typed_dir: str) -> list[dict[str, Any]]:
+    """All model checkpoints under one directory (best-effort, sorted)."""
     root = _expand(typed_dir)
     if not root.is_dir():
         return []
@@ -423,11 +427,7 @@ def _read_model_config(path: Path) -> dict[str, Any]:
 
 
 def _read_config(path: Path) -> dict[str, Any]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return read_json_object(path)
 
 
 def _infer_repo(path: Path, root: Path, hub_dir: Path | None) -> str:
@@ -461,7 +461,8 @@ def _looks_like_sha(name: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-f]{7,64}", name))
 
 
-def _infer_engine(cfg: dict[str, Any], repo: str, folder: str) -> str:
+def _infer_engine(cfg: dict[str, Any], repo: str, folder: str) -> str:  # pylint: disable=too-many-return-statements
+    """Classify a checkpoint into an engine kind via a priority marker chain."""
     architectures = cfg.get("architectures") or []
     if not isinstance(architectures, list):
         architectures = [architectures]
@@ -565,25 +566,6 @@ def _infer_quant(cfg: dict[str, Any], path: Path, repo: str) -> str:
 
 
 # mlx.nn.quantize: 2, 3, 4, 5, 6, 8. 1-bit (Bonsai-4B-mlx-1bit) crashes Serve.
-MLX_QUANT_BITS = {2, 3, 4, 5, 6, 8}
-
-
-def _quant_bit_count(cfg: dict[str, Any], path: Path, repo: str) -> int | None:
-    quant = cfg.get("quantization") or cfg.get("quantization_config") or {}
-    if isinstance(quant, dict):
-        raw = quant.get("bits") or quant.get("n_bits")
-        if raw is not None:
-            try:
-                return int(raw)
-            except (TypeError, ValueError):
-                pass
-    blob = f"{path.name} {repo}"
-    match = re.search(r"(?i)(?:^|[-_/])(\d+)\s*-?bit(?:$|[-_])", blob)
-    if match:
-        return int(match.group(1))
-    return None
-
-
 def _unsupported_quant(cfg: dict[str, Any], path: Path, repo: str) -> bool:
     bits = _quant_bit_count(cfg, path, repo)
     return bits is not None and bits not in MLX_QUANT_BITS

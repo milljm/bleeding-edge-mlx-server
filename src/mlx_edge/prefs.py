@@ -61,12 +61,13 @@ def _clean(raw: dict[str, Any]) -> dict[str, Any]:
     if isinstance(locked_raw, dict):
         for key, value in locked_raw.items():
             name = str(key).strip()
-            if name and _truthy(value):
+            if name and truthy(value):
                 locked[name] = True
     return {"watchDirs": dirs, "flagsByModel": flags, "engineByModel": engines, "lockedByModel": locked}
 
 
-def _truthy(value: object) -> bool:
+def truthy(value: object) -> bool:
+    """Settings-style truthiness: True/1 or the strings true/1/yes."""
     if value is True or value == 1:
         return True
     if isinstance(value, str) and value.strip().lower() in {"true", "1", "yes"}:
@@ -93,7 +94,7 @@ def fold_reason_enabled(names: list[str], prefs: dict[str, Any] | None = None) -
         if not isinstance(values, dict):
             continue
         if any(names_match(str(key), n) for n in needles):
-            return _truthy(values.get("streamReasonToResponse"))
+            return truthy(values.get("streamReasonToResponse"))
     return False
 
 

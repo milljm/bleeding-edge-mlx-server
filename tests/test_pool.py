@@ -1,3 +1,9 @@
+"""Tests for mlx_edge.pool."""
+
+# Test-suite conventions: terse unittest style (no docstrings), pokes private
+# members under test, and re-imports lazily inside methods.
+# pylint: disable=missing-class-docstring,missing-function-docstring,protected-access,redefined-outer-name,reimported,too-few-public-methods,too-many-public-methods,too-many-lines,unused-argument,duplicate-code
+
 import io
 import json
 import os
@@ -97,7 +103,9 @@ class PoolTests(unittest.TestCase):
             spawn=lambda _e, _m, _p, _a, env: (seen.append(env), DummyProc())[1],
             wait=lambda *_a, **_k: None,
         )
-        item = pool.load("vlm", "vision", ["--vision-cache-size", "8"], env={"APC_ENABLED": "1", "APC_NUM_BLOCKS": "4096"})
+        item = pool.load(
+            "vlm", "vision", ["--vision-cache-size", "8"], env={"APC_ENABLED": "1", "APC_NUM_BLOCKS": "4096"}
+        )
         self.assertEqual(seen, [{"APC_ENABLED": "1", "APC_NUM_BLOCKS": "4096"}])
         self.assertEqual(item.env, {"APC_ENABLED": "1", "APC_NUM_BLOCKS": "4096"})
 
@@ -113,7 +121,10 @@ class PoolTests(unittest.TestCase):
         self.assertEqual(unique_public_id("/a/MiniMax", ["MiniMax"]), "a/MiniMax")
 
     def test_hub_snapshot_public_id_is_repo_name(self):
-        path = "/Users/me/.cache/huggingface/hub/models--ResembleAI--chatterbox/snapshots/05e904af2b5c7f8e482687a9d7336c5c824467d9"
+        path = (
+            "/Users/me/.cache/huggingface/hub/models--ResembleAI--chatterbox"
+            "/snapshots/05e904af2b5c7f8e482687a9d7336c5c824467d9"
+        )
         self.assertEqual(basename_id(path), "chatterbox")
         pool = self._pool()
         item = pool.load("tts", path)
@@ -387,6 +398,9 @@ class _HealthStub:
 
 class PreloadGateTests(unittest.TestCase):
     """mlx-vlm >= 0.8 binds the port and serves /health while it preloads."""
+
+    def setUp(self):
+        self._stub = None
 
     def tearDown(self):
         stub = getattr(self, "_stub", None)
