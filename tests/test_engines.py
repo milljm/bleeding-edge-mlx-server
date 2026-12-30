@@ -66,7 +66,9 @@ class EngineCatalogTests(unittest.TestCase):
             self.assertFalse(ENGINES[key].compiled)
         self.assertIsNotNone(ENGINES["lm"].server_module)
         self.assertIsNotNone(ENGINES["vlm"].server_module)
-        self.assertIsNone(ENGINES["audio"].server_module)
+        # The audio engine's server is edge-owned (mlx_edge.audio_server); it
+        # imports mlx_audio inside the child only.
+        self.assertEqual(ENGINES["audio"].server_module, "mlx_edge.audio_server")
 
     def test_mlx_is_compiled_and_has_no_server(self):
         mlx = ENGINES["mlx"]

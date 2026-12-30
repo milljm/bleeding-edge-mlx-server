@@ -1,4 +1,4 @@
-export type EngineKind = "lm" | "vlm" | "embed" | "tts" | "stt" | "rerank" | "image";
+export type EngineKind = "lm" | "vlm" | "embed" | "tts" | "stt" | "audio" | "rerank" | "image";
 export type FlagType = "number" | "text" | "bool" | "select";
 export type FlagGroup =
   | "server"
@@ -533,6 +533,7 @@ export function engineFromOwnedBy(value?: string | null): EngineKind {
   if (value === "mlx-embed") return "embed";
   if (value === "mlx-tts") return "tts";
   if (value === "mlx-stt") return "stt";
+  if (value === "mlx-audio") return "audio";
   if (value === "mlx-rerank") return "rerank";
   if (value === "mlx-image") return "image";
   return "lm";

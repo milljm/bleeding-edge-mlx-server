@@ -38,7 +38,7 @@ uv pip install -r requirements.txt
 ```
 edge-gui [--host 127.0.0.1] [--port 8080] [--lm MODEL]... [--vlm MODEL]... [--embed MODEL]... [--no-browser]
 mlx-edge serve [--host 127.0.0.1] [--port 8080] [--gui] [--lm MODEL]... [--vlm MODEL]... [--embed MODEL]...
-mlx-edge load --engine lm|vlm|embed|tts|stt|rerank|image --model MODEL
+mlx-edge load --engine lm|vlm|embed|tts|stt|audio|rerank|image --model MODEL
 mlx-edge unload --model MODEL
 mlx-edge models
 mlx-edge status [--json] [--offline]

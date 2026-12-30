@@ -161,6 +161,7 @@ def owned_by(engine: str) -> str:
         "embed": "mlx-embed",
         "tts": "mlx-tts",
         "stt": "mlx-stt",
+        "audio": "mlx-audio",
         "rerank": "mlx-rerank",
         "image": "mlx-image",
     }.get(engine, "mlx-lm")
@@ -207,6 +208,8 @@ class LoadedModel:
             row["capabilities"] = {"speech": True}
         elif self.engine == "stt":
             row["capabilities"] = {"transcription": True}
+        elif self.engine == "audio":
+            row["capabilities"] = {"audio_input": True, "function_calling": False, "tool_use": False}
         elif self.engine == "rerank":
             row["capabilities"] = {"rerank": True}
         elif self.engine == "image":
@@ -246,6 +249,7 @@ class LoadedModel:
             "tool_use": self.engine in {"lm", "vlm"},
             "speech": self.engine == "tts",
             "transcription": self.engine == "stt",
+            "audio_input": self.engine == "audio",
             "rerank": self.engine == "rerank",
             "image_generation": self.engine == "image",
         }
@@ -293,12 +297,15 @@ def warmup_engine(item: LoadedModel, timeout: float = 120.0) -> None:
         payload: dict[str, object] = {"model": item.model, "input": "ok"}
         path = "/v1/embeddings"
     elif item.engine == "tts":
-        payload = {"model": item.model, "input": "ok"}
+        # wav needs no ffmpeg; the warmup only compiles Metal graphs.
+        payload = {"model": item.model, "input": "ok", "response_format": "wav"}
         path = "/v1/audio/speech"
     elif item.engine == "rerank":
         payload = {"model": item.model, "query": "ok", "documents": ["ok"]}
         path = "/v1/rerank"
-    elif item.engine in {"stt", "image"}:
+    elif item.engine in {"stt", "image", "audio"}:
+        # stt/image have no chat warmup; the audio server self-warms a silent
+        # clip at startup (before /health binds) so wait_healthy covers it.
         return
     else:
         payload = {

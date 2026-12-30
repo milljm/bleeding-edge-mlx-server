@@ -143,6 +143,10 @@ STT_NAME_MARKERS = (
     "asr",
 )
 STT_TYPES = ("whisper", "parakeet", "canary", "moonshine")
+# Audio-language models (audio + text, no vision tower) that mlx-audio serves
+# over chat completions through the edge-owned audio server. Omni models with
+# a vision tower stay vlm; dedicated speech checkpoints stay tts/stt.
+AUDIO_LM_MODEL_TYPES = ("qwen2_audio",)
 
 
 def scan_dirs(dirs: list[str]) -> dict[str, Any]:
@@ -479,6 +483,11 @@ def _infer_engine(cfg: dict[str, Any], repo: str, folder: str) -> str:
     model_type = str(cfg.get("model_type") or "").lower().replace("-", "_")
     if model_type in LM_MODEL_TYPES:
         return "lm"
+    # Audio-LMs before the stt/tts sweep: qwen2_audio is neither a dedicated
+    # speech checkpoint nor a mlx-vlm architecture — mlx-audio serves it.
+    if not any(cfg.get(key) for key in ("vision_config", "image_config")):
+        if model_type in AUDIO_LM_MODEL_TYPES:
+            return "audio"
     # Omni VLMs (vision + audio_config) stay vlm. Dedicated speech checkpoints
     # have no vision tower — kokoro / whisper / parakeet.
     if not any(cfg.get(key) for key in ("vision_config", "image_config")):

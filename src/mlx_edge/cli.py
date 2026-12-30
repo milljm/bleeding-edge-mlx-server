@@ -386,6 +386,8 @@ def cmd_serve(args: argparse.Namespace, rest: list[str]) -> int:
         preloads.append(("tts", model))
     for model in getattr(args, "stt", None) or []:
         preloads.append(("stt", model))
+    for model in getattr(args, "audio", None) or []:
+        preloads.append(("audio", model))
     for model in getattr(args, "rerank", None) or []:
         preloads.append(("rerank", model))
     for model in getattr(args, "image", None) or []:
@@ -394,7 +396,7 @@ def cmd_serve(args: argparse.Namespace, rest: list[str]) -> int:
         for model in args.model:
             preloads.append((args.engine, model))
     elif args.model and not args.engine:
-        print(red("--model requires --engine lm|vlm|embed|tts|stt|rerank|image (or pass --lm / --vlm / --embed / --tts / --stt / --rerank / --image)"), file=sys.stderr)
+        print(red("--model requires --engine lm|vlm|embed|tts|stt|audio|rerank|image (or pass --lm / --vlm / --embed / --tts / --stt / --rerank / --image)"), file=sys.stderr)
         return 2
 
     pool = ModelPool()
@@ -674,13 +676,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_rollback.set_defaults(func=cmd_rollback)
 
     p_serve = sub.add_parser("serve", help="OpenAI /v1 gateway; hot-load models beside each other")
-    p_serve.add_argument("--engine", choices=("lm", "vlm", "embed", "tts", "stt", "rerank", "image"), help="used with --model (repeatable)")
+    p_serve.add_argument("--engine", choices=("lm", "vlm", "embed", "tts", "stt", "audio", "rerank", "image"), help="used with --model (repeatable)")
     p_serve.add_argument("--model", action="append", default=[], help="preload with --engine (repeatable)")
     p_serve.add_argument("--lm", action="append", default=[], metavar="MODEL", help="preload an mlx-lm model (repeatable)")
     p_serve.add_argument("--vlm", action="append", default=[], metavar="MODEL", help="preload an mlx-vlm model (repeatable)")
     p_serve.add_argument("--embed", action="append", default=[], metavar="MODEL", help="preload an embedding model (repeatable)")
     p_serve.add_argument("--tts", action="append", default=[], metavar="MODEL", help="preload a TTS model (repeatable)")
     p_serve.add_argument("--stt", action="append", default=[], metavar="MODEL", help="preload an STT model (repeatable)")
+    p_serve.add_argument("--audio", action="append", default=[], metavar="MODEL", help="preload an audio-LM model (repeatable)")
     p_serve.add_argument("--rerank", action="append", default=[], metavar="MODEL", help="preload a reranker (repeatable)")
     p_serve.add_argument("--image", action="append", default=[], metavar="MODEL", help="preload an image-generation model (repeatable)")
     p_serve.add_argument("--host", default="127.0.0.1")
@@ -690,7 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.set_defaults(func=None, _serve=True)
 
     p_load = sub.add_parser("load", help="hot-load a model onto a running gateway")
-    p_load.add_argument("--engine", required=True, choices=("lm", "vlm", "embed", "tts", "stt", "rerank", "image"))
+    p_load.add_argument("--engine", required=True, choices=("lm", "vlm", "embed", "tts", "stt", "audio", "rerank", "image"))
     p_load.add_argument("--model", required=True)
     p_load.add_argument("--host")
     p_load.add_argument("--port", type=int)
@@ -733,6 +736,7 @@ def gui_main(argv: list[str] | None = None) -> int:
     parser.add_argument("--embed", action="append", default=[], metavar="MODEL", help="preload an embedding model")
     parser.add_argument("--tts", action="append", default=[], metavar="MODEL", help="preload a TTS model")
     parser.add_argument("--stt", action="append", default=[], metavar="MODEL", help="preload an STT model")
+    parser.add_argument("--audio", action="append", default=[], metavar="MODEL", help="preload an audio-LM model")
     parser.add_argument("--rerank", action="append", default=[], metavar="MODEL", help="preload a reranker")
     parser.add_argument("--image", action="append", default=[], metavar="MODEL", help="preload an image-generation model")
     parser.add_argument("--no-browser", action="store_true")

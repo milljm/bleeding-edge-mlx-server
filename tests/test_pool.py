@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import sys
 import threading
 import time
 import unittest
@@ -17,6 +18,7 @@ from mlx_edge.pool import (
     default_spawn,
     missing_module_hint,
     names_match,
+    owned_by,
     server_argv,
     spawn_argv,
     unique_public_id,
@@ -476,6 +478,66 @@ class WarmupRetryTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx:
                 warmup_engine(item, timeout=10.0)
         self.assertIn("warmup HTTP 400", str(ctx.exception))
+
+    def test_warmup_skips_audio_engine(self):
+        from mlx_edge.pool import LoadedModel
+
+        item = LoadedModel(id="a", engine="audio", model="/models/Qwen2-Audio-7B", port=9, started_at=0.0)
+        with mock.patch("urllib.request.urlopen") as urlopen:
+            warmup_engine(item, timeout=1.0)
+        urlopen.assert_not_called()
+
+
+class AudioEngineTests(unittest.TestCase):
+    """The `audio` kind spawns the edge-owned mlx-audio child."""
+
+    def test_server_argv_audio_uses_edge_child(self):
+        self.assertEqual(
+            server_argv("audio"),
+            [sys.executable, "-u", "-m", "mlx_edge.audio_server"],
+        )
+
+    def test_spawn_argv_audio_model_flag(self):
+        argv = spawn_argv(
+            "audio",
+            "/models/Qwen2-Audio-7B",
+            9,
+            ["--host", "0.0.0.0", "--port", "1", "--model", "x", "--max-tokens", "8"],
+        )
+        self.assertEqual(
+            argv,
+            [
+                sys.executable,
+                "-u",
+                "-m",
+                "mlx_edge.audio_server",
+                "--model",
+                "/models/Qwen2-Audio-7B",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "9",
+                "--max-tokens",
+                "8",
+            ],
+        )
+
+    def test_owned_by_audio(self):
+        self.assertEqual(owned_by("audio"), "mlx-audio")
+
+    def test_audio_capability_rows(self):
+        from mlx_edge.pool import LoadedModel
+
+        item = LoadedModel(id="a", engine="audio", model="/models/Qwen2-Audio-7B", port=1, started_at=0.0)
+        self.assertEqual(
+            item.as_openai()["capabilities"],
+            {"audio_input": True, "function_calling": False, "tool_use": False},
+        )
+        lm_row = item.as_lmstudio()
+        self.assertEqual(lm_row["type"], "llm")
+        self.assertTrue(lm_row["capabilities"]["audio_input"])
+        self.assertFalse(lm_row["capabilities"]["speech"])
+        self.assertFalse(lm_row["capabilities"]["transcription"])
 
 
 class MissingModuleHintTests(unittest.TestCase):

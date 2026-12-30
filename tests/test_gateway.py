@@ -1,3 +1,4 @@
+import base64
 import json
 import threading
 import time
@@ -144,6 +145,22 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("positive integer", (body.get("error") or {}).get("message", ""))
 
+    def test_load_accepts_audio_engine(self):
+        status, body = self._json(
+            "POST",
+            "/v1/load",
+            {"engine": "audio", "model": "mlx-community/Qwen2-Audio-7B-Instruct-4bit"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("ok"))
+        item = self.pool.resolve("Qwen2-Audio-7B-Instruct-4bit")
+        self.assertEqual(item.engine, "audio")
+
+    def test_load_rejects_unknown_engine(self):
+        status, body = self._json("POST", "/v1/load", {"engine": "llama.cpp", "model": "m"})
+        self.assertEqual(status, 400)
+        self.assertIn("engine must be", (body.get("error") or {}).get("message", ""))
+
     def test_engine_features_endpoint(self):
         features = lambda engine_id: frozenset({"apc"}) if engine_id == "vlm" else frozenset()  # noqa: E731
         with mock.patch("mlx_edge.engines.engine_features", side_effect=features):
@@ -154,6 +171,7 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(engines_map.get("vlm"), ["apc"])
         self.assertEqual(engines_map.get("lm"), [])
         self.assertIn("tts", engines_map)
+        self.assertIn("audio", engines_map)
 
     def test_health_lists_pool(self):
         self._json("POST", "/v1/load", {"engine": "lm", "model": "a"})
@@ -422,6 +440,102 @@ class GatewayTests(unittest.TestCase):
             self.assertEqual(recorded["body"]["model"], path)
             listed = self._json("GET", "/v1/models")[1]
             self.assertEqual(listed["data"][0]["id"], "MiniMax-M2.7-ConfigI-MLX")
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_audio_engine_chat_proxy_and_speech_rejection(self):
+        """`audio` models take chat completions (input_audio parts pass through)."""
+        from http.server import BaseHTTPRequestHandler
+
+        from mlx_edge.pool import LoadedModel
+
+        recorded: dict = {}
+
+        class RecHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length") or 0)
+                recorded["path"] = self.path
+                recorded["body"] = json.loads(self.rfile.read(length).decode() or "{}")
+                payload = json.dumps(
+                    {
+                        "id": "chatcmpl-a",
+                        "object": "chat.completion",
+                        "model": "x",
+                        "choices": [
+                            {
+                                "index": 0,
+                                "message": {"role": "assistant", "content": "jazz trio"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                    }
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        engine_port = free_port()
+        httpd = ThreadingHTTPServer(("127.0.0.1", engine_port), RecHandler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        path = "/models/mlx-community/Qwen2-Audio-7B-Instruct-4bit"
+        audio_part = {
+            "type": "input_audio",
+            "input_audio": {"data": base64.b64encode(b"RIFF-fake").decode(), "format": "wav"},
+        }
+        try:
+            item = LoadedModel(
+                id="Qwen2-Audio-7B-Instruct-4bit",
+                engine="audio",
+                model=path,
+                port=engine_port,
+                started_at=0.0,
+                public_id="Qwen2-Audio-7B-Instruct-4bit",
+            )
+            self.pool._models[item.id] = item
+            status, body = self._json(
+                "POST",
+                "/v1/chat/completions",
+                {
+                    "model": "Qwen2-Audio-7B-Instruct-4bit",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": 'Audio "song.mp3", segment covering 0:30-1:00 (2 of 3). Name the genre.',
+                                },
+                                audio_part,
+                            ],
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(recorded["path"], "/v1/chat/completions")
+            sent = recorded["body"]
+            self.assertEqual(sent["model"], path)
+            content = sent["messages"][0]["content"]
+            self.assertIsInstance(content, list)
+            self.assertEqual(content[1]["type"], "input_audio")
+            self.assertEqual(content[1]["input_audio"]["data"], audio_part["input_audio"]["data"])
+            self.assertEqual(body["choices"][0]["message"]["content"], "jazz trio")
+
+            # The dedicated speech endpoint refuses audio-LM checkpoints.
+            status, body = self._json(
+                "POST",
+                "/v1/audio/speech",
+                {"model": "Qwen2-Audio-7B-Instruct-4bit", "input": "hello"},
+            )
+            self.assertEqual(status, 400)
+            self.assertIn("speech", (body.get("error") or {}).get("message", ""))
         finally:
             httpd.shutdown()
             httpd.server_close()

@@ -21,6 +21,7 @@ const SPECIAL_BLURB: Partial<Record<EngineKind, string>> = {
   embed: " This model creates embeddings, not chat replies." + SEE_ENDPOINT,
   tts: " This model turns text into speech." + SEE_ENDPOINT,
   stt: " This model turns audio into text." + SEE_ENDPOINT,
+  audio: " This model answers questions about audio it is given." + SEE_ENDPOINT,
   rerank: " This model ranks documents against a query." + SEE_ENDPOINT,
   image: " This model generates images." + SEE_ENDPOINT,
 };
@@ -315,6 +316,7 @@ function EngineBubble() {
     { value: "embed", label: "embed" },
     { value: "tts", label: "tts" },
     { value: "stt", label: "stt" },
+    { value: "audio", label: "audio" },
     { value: "rerank", label: "rerank" },
     { value: "image", label: "image" },
   ];

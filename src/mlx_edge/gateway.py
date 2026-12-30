@@ -483,7 +483,7 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
 
             engines = {
                 engine_id: sorted(engine_features(engine_id))
-                for engine_id in ("lm", "vlm", "embed", "tts", "stt", "rerank", "image")
+                for engine_id in ("lm", "vlm", "embed", "tts", "stt", "audio", "rerank", "image")
             }
             self._json({"object": "edge.engine_features", "engines": engines})
 
@@ -592,8 +592,8 @@ def make_handler(pool: ModelPool, static_dir: Path | str | None = None) -> type[
             engine = str(body.get("engine") or "lm")
             model = str(body.get("model") or "").strip()
             extra = body.get("args") or []
-            if engine not in {"lm", "vlm", "embed", "tts", "stt", "rerank", "image"}:
-                self._json({"error": {"message": "engine must be lm, vlm, embed, tts, stt, rerank, or image", "type": "invalid_request_error"}}, 400)
+            if engine not in {"lm", "vlm", "embed", "tts", "stt", "audio", "rerank", "image"}:
+                self._json({"error": {"message": "engine must be lm, vlm, embed, tts, stt, audio, rerank, or image", "type": "invalid_request_error"}}, 400)
                 return
             if not model:
                 self._json({"error": {"message": "model is required", "type": "invalid_request_error"}}, 400)

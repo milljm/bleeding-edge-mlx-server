@@ -17,8 +17,9 @@
 #
 #   safetensors / torchvision — GLM-5 Next vision tower imports torchvision
 #     (that pulls torch). Apple Silicon wheels, not the CUDA SD conda stack.
-#   mlx-audio — mlx_vlm.server --tts-model / --stt-model import this. Overlay
-#     with `mlx-edge build audio` the same way as mlx-vlm.
+#   mlx-audio — mlx_vlm.server --tts-model / --stt-model and the edge audio
+#     server import this. Overlay with `mlx-edge build audio` like mlx-vlm.
+#   misaki[en] — mlx-audio's Kokoro TTS needs it (G2P) but does not declare it.
 #
 # mlx-vlm >= 0.8 (FastAPI server) declares these and imports them at startup,
 # so they must exist before the engine child can serve:
@@ -40,4 +41,5 @@ torchvision>=0.20
 mlx-lm @ git+https://github.com/ml-explore/mlx-lm.git
 mlx-vlm @ git+https://github.com/Neywa-Labs/mlx-vlm.git
 mlx-audio @ git+https://github.com/Blaizzy/mlx-audio.git
+misaki[en]>=0.9
 -e .

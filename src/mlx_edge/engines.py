@@ -50,7 +50,9 @@ ENGINES: dict[str, Engine] = {
         repo="https://github.com/Blaizzy/mlx-audio.git",
         owner_repo="Blaizzy/mlx-audio",
         compiled=False,
-        server_module=None,
+        # Edge-owned child (stdlib server; imports mlx_audio in the child only)
+        # serving audio-LM checkpoints (qwen2_audio) over /v1/chat/completions.
+        server_module="mlx_edge.audio_server",
     ),
     "mlx": Engine(
         id="mlx",
