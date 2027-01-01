@@ -197,13 +197,28 @@ def list_models(typed_dir: str) -> list[dict[str, Any]]:
     return found
 
 
-def _walk(root: Path, current: Path, typed_dir: str, depth: int, found: list[dict[str, Any]]) -> None:
+def _walk(
+    root: Path,
+    current: Path,
+    typed_dir: str,
+    depth: int,
+    found: list[dict[str, Any]],
+    hub_dir: Path | None = None,
+) -> None:
     if len(found) >= MAX_MODELS or depth > MAX_DEPTH:
         return
     hub = _hub_snapshot(current)
     if hub is not None:
         rec = _describe(hub, root, typed_dir, hub_dir=current)
-        if rec:
+        if rec and _weights_at(hub):
+            found.append(rec)
+            return
+        # Quant-subfolder pulls (`hf download <repo> --include "6-bit/*"`)
+        # put config + weights below the snapshot SHA, not at its root —
+        # keep walking inside the snapshot so those land in `found`.
+        before = len(found)
+        _walk(root, hub, typed_dir, depth + 1, found, current)
+        if len(found) == before and rec is not None:
             found.append(rec)
         return
     try:
@@ -219,11 +234,11 @@ def _walk(root: Path, current: Path, typed_dir: str, depth: int, found: list[dic
             continue
         if child.name.startswith(("datasets--", "spaces--")):
             continue
-        rec = _describe(child, root, typed_dir)
+        rec = _describe(child, root, typed_dir, hub_dir=hub_dir)
         if rec:
             found.append(rec)
             continue
-        _walk(root, child, typed_dir, depth + 1, found)
+        _walk(root, child, typed_dir, depth + 1, found, hub_dir)
 
 
 def _hub_snapshot(path: Path) -> Path | None:
@@ -274,9 +289,17 @@ def _describe(
     if _unsupported_quant(cfg, path, repo):
         return None
     size = _weight_size(path)
+    # A model dir below the snapshot root (snapshots/<sha>/6-bit/...) is one
+    # quant of a multi-quant repo — qualify id/name so sibling quants that
+    # share the repo stay distinct entries in the studio.
+    qualifier = _hub_subfolder(path, hub_dir)
+    slug_repo = f"{repo}/{qualifier}" if qualifier else repo
+    name = _pretty_name(path.name if hub_dir is None else repo.rsplit("/", 1)[-1])
+    if qualifier:
+        name = f"{name} {qualifier.replace('/', ' ')}"
     return {
-        "id": slug_model_id(engine, repo),
-        "name": _pretty_name(path.name if hub_dir is None else repo.rsplit("/", 1)[-1]),
+        "id": slug_model_id(engine, slug_repo),
+        "name": name,
         "repo": repo,
         "path": str(path),
         "engine": engine,
@@ -395,6 +418,17 @@ def _is_encoder_only(cfg: dict[str, Any]) -> bool:
     return model_type in ENCODER_ONLY_TYPES
 
 
+def _weights_at(path: Path) -> bool:
+    """True when weight files sit directly in `path` (no recursion)."""
+    try:
+        for child in path.iterdir():
+            if child.is_file() and (child.name in INDEX_NAMES or child.suffix.lower() in WEIGHT_SUFFIXES):
+                return True
+    except OSError:
+        return False
+    return False
+
+
 def _has_weights(path: Path, depth: int = 0) -> bool:
     try:
         for child in path.iterdir():
@@ -445,6 +479,18 @@ def _infer_repo(path: Path, root: Path, hub_dir: Path | None) -> str:
     if parts:
         return parts[0]
     return path.name
+
+
+def _hub_subfolder(path: Path, hub_dir: Path | None) -> str:
+    """Path of `path` below its hub snapshot root ('' when at the root)."""
+    if hub_dir is None:
+        return ""
+    try:
+        parts = path.relative_to(hub_dir).parts
+    except ValueError:
+        return ""
+    # snapshots/<sha>/... — anything past the SHA is a quant subfolder.
+    return "/".join(parts[2:]) if len(parts) > 2 else ""
 
 
 def _repo_from_hub_name(name: str) -> str | None:
