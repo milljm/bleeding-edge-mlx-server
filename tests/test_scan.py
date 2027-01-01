@@ -366,6 +366,66 @@ class ScanTests(unittest.TestCase):
             models = list_models(str(root))
             self.assertEqual([m["repo"] for m in models], ["mlx-community/Qwen3-8B-4bit"])
 
+    def test_hub_quant_subfolder(self):
+        # `hf download <repo> --include "6-bit/*"` lands config + weights in
+        # snapshots/<sha>/6-bit/ — the snapshot root has no config.json.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hub = root / "models--orcarouter--GLM-5.3-Flash-Uncensored-MLX"
+            snap = hub / "snapshots" / "7d35ff1a"
+            quant = snap / "6-bit"
+            _write_model(quant, bits=6)
+            (hub / "refs").mkdir(parents=True)
+            (hub / "refs" / "main").write_text("7d35ff1a", encoding="utf-8")
+            (hub / "blobs").mkdir()
+            models = list_models(str(root))
+            self.assertEqual(len(models), 1)
+            rec = models[0]
+            self.assertEqual(rec["repo"], "orcarouter/GLM-5.3-Flash-Uncensored-MLX")
+            self.assertTrue(rec["path"].endswith("/6-bit"))
+            self.assertEqual(rec["quant"], "6-bit")
+            self.assertEqual(rec["id"], "lm-orcarouter-glm-5-3-flash-uncensored-mlx-6-bit")
+            self.assertIn("6-bit", rec["name"])
+
+    def test_hub_multi_quant_siblings_distinct_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hub = root / "models--acme--Bundle"
+            snap = hub / "snapshots" / "abc"
+            _write_model(snap / "4-bit", bits=4)
+            _write_model(snap / "6-bit", bits=6)
+            (hub / "refs").mkdir(parents=True)
+            (hub / "refs" / "main").write_text("abc", encoding="utf-8")
+            (hub / "blobs").mkdir()
+            models = list_models(str(root))
+            ids = {m["id"] for m in models}
+            self.assertEqual(len(models), 2)
+            self.assertEqual(len(ids), 2)
+            self.assertEqual(
+                ids,
+                {"lm-acme-bundle-4-bit", "lm-acme-bundle-6-bit"},
+            )
+
+    def test_hub_root_config_subfolder_weights(self):
+        # Config at the snapshot root but weights only in a quant subfolder:
+        # prefer the deeper dir that can actually be served.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            hub = root / "models--acme--Split"
+            snap = hub / "snapshots" / "abc"
+            snap.mkdir(parents=True)
+            (snap / "config.json").write_text(
+                json.dumps({"model_type": "qwen3", "architectures": ["Qwen3ForCausalLM"]}),
+                encoding="utf-8",
+            )
+            _write_model(snap / "6-bit", bits=6)
+            (hub / "refs").mkdir(parents=True)
+            (hub / "refs" / "main").write_text("abc", encoding="utf-8")
+            (hub / "blobs").mkdir()
+            models = list_models(str(root))
+            self.assertEqual(len(models), 1)
+            self.assertTrue(models[0]["path"].endswith("/6-bit"))
+
     def test_minimax_m3_vl_scans_as_lm(self):
         """minimax_m3_vl looks VL but runs text-only on patched mlx-lm."""
         with tempfile.TemporaryDirectory() as tmp:
