@@ -28,6 +28,7 @@ httpx>=0.28.1
 python-multipart
 starlette>=1.0.1
 uvicorn
+tiktoken
 websockets>=14.0
 # Also declared by mlx-vlm (not on the server import path, but part of the
 # engine's declared dependency set):
