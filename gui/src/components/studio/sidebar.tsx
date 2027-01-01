@@ -1,6 +1,6 @@
 import { type CSSProperties, type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { ChevronRight, CircleStop, Folder, PanelLeft, Pause, Play, Plus, RefreshCw, Search, Square, Trash2 } from "lucide-react";
+import { ChevronRight, CircleStop, ExternalLink, Folder, PanelLeft, Pause, Play, Plus, RefreshCw, Search, Square, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -475,6 +475,7 @@ function HubPanel() {
   );
   const [results, setResults] = useState<HubQuant[]>([]);
   const [picked, setPicked] = useState("");
+  const [chosen, setChosen] = useState(false);
   const [busy, setBusy] = useState<"search" | null>(null);
   const [jobs, setJobs] = useState<HubProgress[]>([]);
   const seenDone = useRef(new Set<string>());
@@ -535,6 +536,7 @@ function HubPanel() {
       const out = await postHubSearch(query);
       setToken(out.token);
       setResults(out.results);
+      setChosen(false);
       const prefer = out.results.find((r) => r.quant === "4-bit") ?? out.results[0];
       setPicked(prefer?.id ?? "");
       if (!out.results.length) toast.error("No MLX quants for that repo");
@@ -607,7 +609,10 @@ function HubPanel() {
           <select
             className="flex h-9 w-full rounded-md border border-input bg-card px-2 font-mono text-xs"
             value={picked}
-            onChange={(e) => setPicked(e.target.value)}
+            onChange={(e) => {
+              setPicked(e.target.value);
+              setChosen(true);
+            }}
             aria-label="MLX quant"
             disabled={locked}
           >
@@ -617,23 +622,41 @@ function HubPanel() {
               </option>
             ))}
           </select>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="block">
-                <button
-                  type="button"
-                  disabled={locked || !picked || pickedBusy}
-                  onClick={() => void download()}
-                  className="flex min-h-9 w-full items-center justify-center rounded-lg border border-border px-3 text-xs font-medium disabled:opacity-40"
-                >
-                  Download
-                </button>
-              </span>
-            </TooltipTrigger>
-            {pickedBusy ? (
-              <TooltipContent>Already downloading this quant</TooltipContent>
-            ) : null}
-          </Tooltip>
+          {chosen && picked ? (
+            <div className="grid grid-cols-2 gap-2">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="block">
+                    <button
+                      type="button"
+                      disabled={locked || !picked || pickedBusy}
+                      onClick={() => void download()}
+                      className="flex min-h-9 w-full items-center justify-center rounded-lg border border-border px-3 text-xs font-medium disabled:opacity-40"
+                    >
+                      Download
+                    </button>
+                  </span>
+                </TooltipTrigger>
+                {pickedBusy ? (
+                  <TooltipContent>Already downloading this quant</TooltipContent>
+                ) : null}
+              </Tooltip>
+              <a
+                href={`https://huggingface.co/${picked}`}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open model card on Hugging Face"
+                className={cn(
+                  "flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-border px-3 text-xs font-medium",
+                  "text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+                  (locked || pickedBusy) && "pointer-events-none opacity-40",
+                )}
+              >
+                Model Card
+                <ExternalLink className="size-3" />
+              </a>
+            </div>
+          ) : null}
           {active.map((job) => (
             <DownloadBubble
               key={job.repo}
